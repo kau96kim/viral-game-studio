@@ -918,4 +918,18 @@ export class StudioAudioEngine {
       this.playChipPulse(t0 + i * 0.055, notes[i], i === notes.length - 1 ? 0.26 : 0.08, 0.14, 'square');
     }
   }
+
+  /**
+   * Friendly 3-note chime alerting player that no valid rectangle moves remain before board refill.
+   */
+  playNoMovesAlert(): void {
+    const dest = this.getDest();
+    if (!dest) return;
+    const { ctx } = dest;
+    const t0 = ctx.currentTime;
+    // E5 -> C5 -> G5
+    this.playChipPulse(t0, 76, 0.085, 0.13, 'square');
+    this.playChipPulse(t0 + 0.075, 72, 0.085, 0.13, 'triangle');
+    this.playChipPulse(t0 + 0.15, 79, 0.16, 0.15, 'square');
+  }
 }

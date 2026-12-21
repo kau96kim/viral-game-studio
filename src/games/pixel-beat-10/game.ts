@@ -92,6 +92,9 @@ const beatWindowBadgeEl = document.getElementById('beat-window-badge')!;
 const rivalBoxEl = document.getElementById('rival-box')!;
 const rivalLabelEl = document.getElementById('rival-label')!;
 const rivalFillEl = document.getElementById('rival-fill')!;
+const boardNoticeEl = document.getElementById('board-notice')!;
+const noticeTitleEl = document.getElementById('notice-title')!;
+const noticeSubEl = document.getElementById('notice-sub')!;
 const toastEl = document.getElementById('toast')!;
 
 const titleOverlay = document.getElementById('title-overlay')!;
@@ -146,7 +149,10 @@ let dragCurrentCell: CellCoord | null = null;
 let didDragAcrossCells = false;
 let tapChain: CellCoord[] = [];
 let hintCells: CellCoord[] = [];
+let hintRect: { r1: number; c1: number; r2: number; c2: number } | null = null;
 let hintTimer = 0;
+let availableRectMoves = 0;
+let noMovesTransitionLeft = 0;
 
 let lastFrameMs = performance.now();
 
@@ -241,6 +247,28 @@ function updateTapTrayUi(): void {
     `<span class="tray-eq"> = ${sum}</span>`;
 }
 
+function updateHintButtonUi(): void {
+  hintBtn.classList.toggle('low-moves', availableRectMoves === 1 || availableRectMoves === 2);
+  hintBtn.classList.toggle('no-moves', availableRectMoves === 0 && phase === 'playing');
+  if (phase !== 'playing') {
+    hintBtn.textContent = t('💡 힌트', '💡 HINT');
+    return;
+  }
+  if (availableRectMoves === 0) {
+    hintBtn.textContent = t('🚫 가능한 10: 0개!', '🚫 0 MOVES!');
+  } else if (availableRectMoves <= 2) {
+    hintBtn.textContent = t(
+      `🔥 남은 10: ${availableRectMoves}개! (힌트)`,
+      `🔥 LAST ${availableRectMoves}! (HINT)`
+    );
+  } else {
+    hintBtn.textContent = t(
+      `💡 힌트 · 10가능 ${availableRectMoves}개`,
+      `💡 HINT · ${availableRectMoves} LEFT`
+    );
+  }
+}
+
 function updateHud(): void {
   const theme = getPixelWaveTheme(waveIndex);
   scoreEl.textContent = Math.floor(score).toLocaleString('en-US');
@@ -257,6 +285,7 @@ function updateHud(): void {
 
   waveEl.textContent = `WAVE ${waveIndex + 1} · ${theme.bpm} BPM`;
   comboEl.textContent = `${combo} COMBO`;
+  updateHintButtonUi();
 
   const feverPct = feverTimeLeft > 0 ? (feverTimeLeft / 8.0) * 100 : feverCharge;
   feverFillEl.style.width = `${Math.max(0, Math.min(100, feverPct)).toFixed(0)}%`;
@@ -307,7 +336,11 @@ async function startNewRun(): Promise<void> {
   timerBoostTimer = 0;
   tapChain = [];
   hintCells = [];
+  hintRect = null;
   hintTimer = 0;
+  noMovesTransitionLeft = 0;
+  boardNoticeEl.hidden = true;
+  availableRectMoves = findValidMoves(grid).rectMoves.length;
 
   phase = 'playing';
   setOverlayVisibility();
@@ -371,6 +404,7 @@ function executeValidClear(selected: CellCoord[]): void {
 
   tapChain = [];
   hintCells = [];
+  hintRect = null;
   hintTimer = 0;
 
   const comboMult = 1 + Math.min(2.5, (combo - 1) * 0.15);
@@ -582,11 +616,65 @@ function executeValidClear(selected: CellCoord[]): void {
 
   const remaining = countRemainingTiles(grid);
   const nextMoves = findValidMoves(grid);
-  if (remaining <= 8 || nextMoves.totalCount === 0) {
+  availableRectMoves = nextMoves.rectMoves.length;
+
+  if (remaining <= 8) {
     advanceToNextWave();
+  } else if (nextMoves.rectMoves.length === 0) {
+    triggerNoMoreMovesNotice();
   }
 
   updateTapTrayUi();
+  updateHud();
+}
+
+function triggerNoMoreMovesNotice(): void {
+  if (noMovesTransitionLeft > 0) return;
+  noMovesTransitionLeft = 1.25;
+  isPointerDown = false;
+  dragStartCell = null;
+  dragCurrentCell = null;
+  didDragAcrossCells = false;
+  tapChain = [];
+  hintCells = [];
+  hintRect = null;
+  hintTimer = 0;
+  availableRectMoves = 0;
+
+  audio.playNoMovesAlert();
+  juice.addShake(8, 160);
+  noticeTitleEl.textContent = t('🚫 더 이상 10을 만들 수 없어요!', '🚫 NO MORE 10-BOXES LEFT!');
+  noticeSubEl.textContent = t(
+    '✨ 새 보드로 자동 교체합니다! (+3.0초)',
+    '✨ AUTO-REFRESHING BOARD! (+3.0s)'
+  );
+  boardNoticeEl.hidden = false;
+  updateTapTrayUi();
+  updateHud();
+}
+
+function completeNoMovesRefill(): void {
+  boardNoticeEl.hidden = true;
+  waveIndex += 1;
+  const nextTheme = getPixelWaveTheme(waveIndex);
+  clock.setBpm(nextTheme.bpm, audio.currentTime);
+  grid = generateBalancedBoard();
+  availableRectMoves = findValidMoves(grid).rectMoves.length;
+  timeLeft = Math.min(MAX_TIME_SEC, timeLeft + 3.0);
+  timerBoostTimer = 0.55;
+
+  audio.playLevelUpFanfare();
+  juice.addFlash(nextTheme.accent, 0.34, 2.2);
+  juice.addShake(9, 200);
+  juice.spawnPopup(
+    boardCssW / 2,
+    boardCssH * 0.46,
+    t('✨ 새 보드 리필! +3.0초', '✨ NEW BOARD! +3.0s'),
+    nextTheme.secondary,
+    1.18,
+    `WAVE ${waveIndex + 1} · ${nextTheme.bpm} BPM`,
+    nextTheme.accent
+  );
   updateHud();
 }
 
@@ -595,6 +683,7 @@ function advanceToNextWave(): void {
   const nextTheme = getPixelWaveTheme(waveIndex);
   clock.setBpm(nextTheme.bpm, audio.currentTime);
   grid = generateBalancedBoard();
+  availableRectMoves = findValidMoves(grid).rectMoves.length;
   timeLeft = Math.min(MAX_TIME_SEC, timeLeft + 5.0);
   timerBoostTimer = 0.6;
 
@@ -622,6 +711,8 @@ function advanceToNextWave(): void {
 }
 
 function triggerTimeUp(): void {
+  boardNoticeEl.hidden = true;
+  noMovesTransitionLeft = 0;
   monetization.signalGameplayStop();
   if (monetization.canUseRewardedBoost()) {
     phase = 'revive_offer';
@@ -816,6 +907,30 @@ function drawBoard(): void {
     }
   }
 
+  // Dim deadlocked board softly behind the "No More 10s" notice
+  if (noMovesTransitionLeft > 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(7, 5, 18, 0.45)';
+    ctx.fillRect(0, 0, boardCssW, boardCssH);
+    ctx.restore();
+  }
+
+  // Golden dashed bounding box around suggested hint rectangle
+  if (hintTimer > 0 && hintRect) {
+    const rx = offsetX + hintRect.c1 * cellSize + 2;
+    const ry = offsetY + hintRect.r1 * cellSize + 2;
+    const rw = (hintRect.c2 - hintRect.c1 + 1) * cellSize - 4;
+    const rh = (hintRect.r2 - hintRect.r1 + 1) * cellSize - 4;
+    const pulse = 0.65 + 0.35 * Math.sin(performance.now() * 0.015);
+    ctx.save();
+    ctx.globalAlpha = pulse;
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 3.5;
+    ctx.setLineDash([8, 5]);
+    ctx.strokeRect(rx, ry, rw, rh);
+    ctx.restore();
+  }
+
   // Draw PopTileGhosts (tiles expand & flash bright white as they shatter!)
   for (let i = 0; i < popGhosts.length; i++) {
     const g = popGhosts[i];
@@ -945,7 +1060,13 @@ function stepGame(): void {
   if (phase === 'playing') {
     scheduleChiptuneLoop();
 
-    if (feverTimeLeft > 0) {
+    if (noMovesTransitionLeft > 0) {
+      // Pause timer countdown fairly while showing "No more 10s!" notice & refreshing
+      noMovesTransitionLeft = Math.max(0, noMovesTransitionLeft - rawDt);
+      if (noMovesTransitionLeft <= 0) {
+        completeNoMovesRefill();
+      }
+    } else if (feverTimeLeft > 0) {
       feverTimeLeft = Math.max(0, feverTimeLeft - rawDt);
       if (feverTimeLeft < 3.5) {
         timeLeft = Math.max(0, timeLeft - rawDt);
@@ -967,7 +1088,7 @@ function stepGame(): void {
 
 // Pointer Input Wiring
 canvas.addEventListener('pointerdown', (ev) => {
-  if (phase !== 'playing') return;
+  if (phase !== 'playing' || noMovesTransitionLeft > 0) return;
   ev.preventDefault();
   canvas.setPointerCapture(ev.pointerId);
   const cell = getCellFromPointer(ev);
@@ -1040,14 +1161,16 @@ clearTrayBtn.addEventListener('click', () => {
 });
 
 hintBtn.addEventListener('click', () => {
-  if (phase !== 'playing') return;
+  if (phase !== 'playing' || noMovesTransitionLeft > 0) return;
   const moves = findValidMoves(grid);
+  availableRectMoves = moves.rectMoves.length;
   if (moves.rectMoves.length > 0) {
-    hintCells = moves.rectMoves[0].cells;
-    hintTimer = 2.5;
-  } else if (moves.tapPairs.length > 0) {
-    hintCells = [...moves.tapPairs[0]];
-    hintTimer = 2.5;
+    const pick = moves.rectMoves[0];
+    hintCells = pick.cells;
+    hintRect = { r1: pick.r1, c1: pick.c1, r2: pick.r2, c2: pick.c2 };
+    hintTimer = 2.6;
+  } else {
+    triggerNoMoreMovesNotice();
   }
 });
 

@@ -72,7 +72,8 @@ async function runTests() {
       evaluateRectSelection,
       findValidMoves,
       generateBalancedBoard,
-      getPixelWaveTheme
+      getPixelWaveTheme,
+      isRectDeadlocked
     } = await load('src/games/pixel-beat-10/board.ts');
 
     // 1. VariableBpmClock continuity test across 4 BPM drops (124 -> 132 -> 140 -> 148 -> 156)
@@ -236,6 +237,30 @@ async function runTests() {
       }
     }
     assert.strictEqual(findValidMoves(deadGrid).totalCount, 0);
+    assert.strictEqual(isRectDeadlocked(deadGrid), true);
+
+    // Exact regression board from user screenshot: rectMoves === 0 even though tapPairs > 0
+    const screenshotRows = [
+      [5, 0, 0, 0, 0, 0, 0],
+      [8, 0, 0, 0, 0, 9, 3],
+      [1, 0, 0, 0, 5, 0, 0],
+      [8, 6, 5, 3, 6, 0, 0],
+      [3, 0, 0, 0, 0, 0, 0],
+      [0, 0, 6, 0, 0, 0, 6],
+      [6, 0, 6, 0, 0, 0, 5],
+      [5, 0, 3, 4, 7, 6, 8]
+    ];
+    const screenshotGrid = createEmptyGrid();
+    for (let r = 0; r < BOARD_ROWS; r++) {
+      for (let c = 0; c < BOARD_COLS; c++) {
+        screenshotGrid[r][c] = { value: screenshotRows[r][c], isBomb: r === 3 && c === 3 };
+      }
+    }
+    const screenshotMoves = findValidMoves(screenshotGrid);
+    assert.strictEqual(screenshotMoves.rectMoves.length, 0);
+    assert.strictEqual(isRectDeadlocked(screenshotGrid), true);
+    assert(screenshotMoves.tapPairs.length > 0, 'Tap pairs exist across corners while rectMoves === 0');
+
     assert.strictEqual(getPixelWaveTheme(2).bpm, 134);
     assert.strictEqual(computePixelBeatRank(46000, 5), '10-GOD');
 

@@ -202,6 +202,10 @@ export function findValidMoves(grid: PixelGrid): ValidMovesSummary {
   };
 }
 
+export function isRectDeadlocked(grid: PixelGrid): boolean {
+  return findValidMoves(grid).rectMoves.length === 0;
+}
+
 export function countRemainingTiles(grid: PixelGrid): number {
   let count = 0;
   for (let r = 0; r < BOARD_ROWS; r++) {

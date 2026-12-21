@@ -2,8 +2,28 @@ export { VariableBpmClock } from './beatClock';
 
 export type HitSoundQuality = 'perfect' | 'great' | 'early' | 'miss' | 'fever';
 
+export interface JamStrikeOptions {
+  midiNote: number;
+  chordRoot: number;
+  kind: 'drone' | 'twin' | 'heavy';
+  absDeltaMs: number;
+  combo: number;
+  fever: boolean;
+}
+
 export function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+function makeSoftSaturationCurve(drive = 1.45): Float32Array {
+  const samples = 1024;
+  const curve = new Float32Array(samples);
+  const norm = Math.tanh(drive);
+  for (let i = 0; i < samples; i++) {
+    const x = (i * 2) / (samples - 1) - 1;
+    curve[i] = Math.tanh(x * drive) / norm;
+  }
+  return curve;
 }
 
 export class StudioAudioEngine {
@@ -23,16 +43,22 @@ export class StudioAudioEngine {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtor) return;
       this.ctx = new AudioCtor();
+
+      const saturator = this.ctx.createWaveShaper();
+      saturator.curve = makeSoftSaturationCurve(1.45) as unknown as Float32Array<ArrayBuffer>;
+      saturator.oversample = '2x';
+
       const comp = this.ctx.createDynamicsCompressor();
-      comp.threshold.value = -14;
-      comp.knee.value = 18;
-      comp.ratio.value = 5;
+      comp.threshold.value = -13;
+      comp.knee.value = 16;
+      comp.ratio.value = 4.5;
       comp.attack.value = 0.002;
       comp.release.value = 0.14;
 
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.85;
-      this.master.connect(comp);
+      this.master.gain.value = this.muted ? 0 : 0.88;
+      this.master.connect(saturator);
+      saturator.connect(comp);
       comp.connect(this.ctx.destination);
 
       const sampleRate = this.ctx.sampleRate;
@@ -57,6 +83,17 @@ export class StudioAudioEngine {
     return Boolean(this.ctx && this.ctx.state === 'running');
   }
 
+  /**
+   * Audio-output buffer delay (seconds) so visual targets & hit judgement align with what speakers emit.
+   */
+  getOutputLatencySec(): number {
+    if (!this.ctx) return 0;
+    const ext = this.ctx as AudioContext & { outputLatency?: number };
+    const base = typeof this.ctx.baseLatency === 'number' ? this.ctx.baseLatency : 0;
+    const out = typeof ext.outputLatency === 'number' && ext.outputLatency > 0 ? ext.outputLatency : 0.02;
+    return Math.min(0.08, Math.max(0, base + out));
+  }
+
   isMuted(): boolean {
     return this.muted;
   }
@@ -64,7 +101,7 @@ export class StudioAudioEngine {
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(muted ? 0 : 0.85, this.ctx.currentTime, 0.015);
+      this.master.gain.setTargetAtTime(muted ? 0 : 0.88, this.ctx.currentTime, 0.015);
     }
   }
 
@@ -81,26 +118,26 @@ export class StudioAudioEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(160 * punch, time);
-    osc.frequency.exponentialRampToValueAtTime(46, time + 0.075);
-    osc.frequency.exponentialRampToValueAtTime(34, time + 0.24);
+    osc.frequency.setValueAtTime(175 * punch, time);
+    osc.frequency.exponentialRampToValueAtTime(48, time + 0.065);
+    osc.frequency.exponentialRampToValueAtTime(36, time + 0.22);
 
     gain.gain.setValueAtTime(0.001, time);
-    gain.gain.linearRampToValueAtTime(0.88 * punch, time + 0.004);
-    gain.gain.exponentialRampToValueAtTime(0.001, time + 0.26);
+    gain.gain.linearRampToValueAtTime(0.9 * punch, time + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + 0.25);
 
     osc.connect(gain);
     gain.connect(out);
     osc.start(time);
-    osc.stop(time + 0.27);
+    osc.stop(time + 0.26);
 
-    // Sub click transient
+    // Sub click transient for clear speaker/laptop punch
     const click = ctx.createOscillator();
     const clickGain = ctx.createGain();
     click.type = 'triangle';
-    click.frequency.setValueAtTime(1150, time);
+    click.frequency.setValueAtTime(1250, time);
     click.frequency.exponentialRampToValueAtTime(140, time + 0.018);
-    clickGain.gain.setValueAtTime(0.28 * punch, time);
+    clickGain.gain.setValueAtTime(0.32 * punch, time);
     clickGain.gain.exponentialRampToValueAtTime(0.001, time + 0.02);
     click.connect(clickGain);
     clickGain.connect(out);
@@ -160,6 +197,30 @@ export class StudioAudioEngine {
     }
   }
 
+  playCrash(time: number, level = 0.28): void {
+    const dest = this.getDest();
+    if (!dest || !this.noiseBuffer) return;
+    const { ctx, out } = dest;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(4200, time);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, time);
+    g.gain.linearRampToValueAtTime(level, time + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, time + 0.55);
+
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(out);
+    src.start(time);
+    src.stop(time + 0.57);
+  }
+
   playSnareRollHit(time: number, intensity = 0.6): void {
     const dest = this.getDest();
     if (!dest || !this.noiseBuffer) return;
@@ -209,12 +270,12 @@ export class StudioAudioEngine {
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.Q.setValueAtTime(accent ? 13 : 8, time);
-    filter.frequency.setValueAtTime(cutoffHz * (accent ? 2.4 : 1.4), time);
+    filter.Q.setValueAtTime(accent ? 12 : 7.5, time);
+    filter.frequency.setValueAtTime(cutoffHz * (accent ? 2.4 : 1.45), time);
     filter.frequency.exponentialRampToValueAtTime(Math.max(180, cutoffHz * 0.35), time + durSec);
 
     const gain = ctx.createGain();
-    const peak = accent ? 0.3 : 0.21;
+    const peak = accent ? 0.25 : 0.17;
     gain.gain.setValueAtTime(0.001, time);
     gain.gain.linearRampToValueAtTime(peak, time + 0.006);
     gain.gain.exponentialRampToValueAtTime(0.001, time + durSec);
@@ -224,6 +285,81 @@ export class StudioAudioEngine {
     gain.connect(out);
     osc.start(time);
     osc.stop(time + durSec + 0.015);
+  }
+
+  /**
+   * 3-voice detuned festival supersaw rave lead.
+   */
+  playRaveLead(
+    time: number,
+    midiNote: number,
+    durSec = 0.16,
+    cutoffHz = 2400,
+    accent = false
+  ): void {
+    const dest = this.getDest();
+    if (!dest) return;
+    const { ctx, out } = dest;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.setValueAtTime(5.0, time);
+    filter.frequency.setValueAtTime(cutoffHz * 1.8, time);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(380, cutoffHz * 0.45), time + durSec);
+
+    const gain = ctx.createGain();
+    const peak = accent ? 0.16 : 0.11;
+    gain.gain.setValueAtTime(0.001, time);
+    gain.gain.linearRampToValueAtTime(peak, time + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + durSec);
+
+    filter.connect(gain);
+    gain.connect(out);
+
+    const baseFreq = midiToFreq(midiNote);
+    const detunes = [-11, 0, 11];
+    for (let i = 0; i < detunes.length; i++) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(baseFreq, time);
+      osc.detune.setValueAtTime(detunes[i], time);
+      osc.connect(filter);
+      osc.start(time);
+      osc.stop(time + durSec + 0.015);
+    }
+  }
+
+  /**
+   * Punchy minor-7th off-beat rave chord stab.
+   */
+  playRaveStab(time: number, rootMidi: number, durSec = 0.13, level = 0.12): void {
+    const dest = this.getDest();
+    if (!dest) return;
+    const { ctx, out } = dest;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.setValueAtTime(3.2, time);
+    filter.frequency.setValueAtTime(3400, time);
+    filter.frequency.exponentialRampToValueAtTime(720, time + durSec);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, time);
+    g.gain.linearRampToValueAtTime(level, time + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.001, time + durSec);
+
+    filter.connect(g);
+    g.connect(out);
+
+    const intervals = [0, 3, 7, 10];
+    for (let i = 0; i < intervals.length; i++) {
+      const osc = ctx.createOscillator();
+      osc.type = i % 2 === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(midiToFreq(rootMidi + intervals[i]), time);
+      osc.connect(filter);
+      osc.start(time);
+      osc.stop(time + durSec + 0.015);
+    }
   }
 
   playRiserSweep(time: number, durSec: number): void {
@@ -265,16 +401,16 @@ export class StudioAudioEngine {
         const osc = ctx.createOscillator();
         const g = ctx.createGain();
         osc.type = i === 0 ? 'sawtooth' : 'triangle';
-        osc.frequency.setValueAtTime(midiToFreq(notes[i]), time + i * 0.012);
-        g.gain.setValueAtTime(0.001, time + i * 0.012);
-        g.gain.linearRampToValueAtTime(quality === 'fever' ? 0.14 : 0.12, time + i * 0.012 + 0.004);
-        g.gain.exponentialRampToValueAtTime(0.001, time + 0.16);
+        osc.frequency.setValueAtTime(midiToFreq(notes[i]), time + i * 0.011);
+        g.gain.setValueAtTime(0.001, time + i * 0.011);
+        g.gain.linearRampToValueAtTime(quality === 'fever' ? 0.16 : 0.13, time + i * 0.011 + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.001, time + 0.17);
         osc.connect(g);
         g.connect(out);
-        osc.start(time + i * 0.012);
-        osc.stop(time + 0.17);
+        osc.start(time + i * 0.011);
+        osc.stop(time + 0.18);
       }
-      this.playHat(time, false, 0.2);
+      this.playHat(time, false, 0.22);
       return;
     }
 
@@ -307,6 +443,148 @@ export class StudioAudioEngine {
     osc.stop(time + 0.17);
   }
 
+  /**
+   * Musician's keysounded rave jam hit: plays immediately in-key with club weight,
+   * supersaw/acid synth voice, and crystalline harmonic shimmer as delta approaches 0ms.
+   */
+  playJamStrike(opts: JamStrikeOptions): void {
+    const dest = this.getDest();
+    if (!dest) return;
+    const { ctx, out } = dest;
+    const t0 = ctx.currentTime;
+
+    const precision01 = Math.max(0, Math.min(1, 1 - opts.absDeltaMs / 130));
+    const flowBoost = Math.min(1, opts.combo / 24) * 550 + (opts.fever ? 650 : 0);
+
+    // 1) Tactile club punch transient (135Hz -> 48Hz) + crisp snap
+    const punchOsc = ctx.createOscillator();
+    const punchG = ctx.createGain();
+    punchOsc.type = 'triangle';
+    punchOsc.frequency.setValueAtTime(135 + precision01 * 35, t0);
+    punchOsc.frequency.exponentialRampToValueAtTime(48, t0 + 0.055);
+    punchG.gain.setValueAtTime(0.001, t0);
+    punchG.gain.linearRampToValueAtTime(0.32 + precision01 * 0.1, t0 + 0.003);
+    punchG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.075);
+    punchOsc.connect(punchG);
+    punchG.connect(out);
+    punchOsc.start(t0);
+    punchOsc.stop(t0 + 0.08);
+    this.playHat(t0, false, 0.16 + precision01 * 0.08);
+
+    // 2) Musical in-key instrument voice by enemy kind
+    const leadMidi = opts.midiNote + (opts.fever ? 12 : 0);
+    if (opts.kind === 'heavy') {
+      this.playRaveStab(t0, opts.chordRoot, 0.28, 0.19);
+      this.playRaveLead(t0, leadMidi, 0.28, 3400 + flowBoost * 0.5, true);
+      // Warm sub-octave drop
+      this.playChipBass(t0, opts.chordRoot - 12, 0.24, 0.22);
+      this.playCrash(t0, 0.22);
+    } else if (opts.kind === 'twin') {
+      // High-resonance TB-303 acid + fifth power pluck for rapid twin phrases
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.Q.setValueAtTime(11, t0);
+      filter.frequency.setValueAtTime(3600 + flowBoost, t0);
+      filter.frequency.exponentialRampToValueAtTime(620, t0 + 0.18);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.18 + precision01 * 0.04, t0 + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.19);
+      filter.connect(g);
+      g.connect(out);
+
+      for (const offset of [0, 7]) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(midiToFreq(leadMidi + offset), t0);
+        osc.connect(filter);
+        osc.start(t0);
+        osc.stop(t0 + 0.2);
+      }
+    } else {
+      // Rich 3-oscillator festival supersaw lead + warm sub-octave layer
+      const cutoff = 2300 + flowBoost + precision01 * 900;
+      const dur = 0.24;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.Q.setValueAtTime(5.2, t0);
+      filter.frequency.setValueAtTime(cutoff * 1.65, t0);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(480, cutoff * 0.42), t0 + dur);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.15 + precision01 * 0.05, t0 + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      filter.connect(g);
+      g.connect(out);
+
+      const leadFreq = midiToFreq(leadMidi);
+      for (const detune of [-13, 0, 13]) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(leadFreq, t0);
+        osc.detune.setValueAtTime(detune, t0);
+        osc.connect(filter);
+        osc.start(t0);
+        osc.stop(t0 + dur + 0.015);
+      }
+
+      const subOsc = ctx.createOscillator();
+      subOsc.type = 'triangle';
+      subOsc.frequency.setValueAtTime(midiToFreq(leadMidi - 12), t0);
+      subOsc.connect(filter);
+      subOsc.start(t0);
+      subOsc.stop(t0 + dur + 0.015);
+    }
+
+    // 3) Near-0ms crystalline octave + fifth shimmer bloom (<= 18ms)
+    if (opts.absDeltaMs <= 18) {
+      for (const shimmerOffset of [12, 19]) {
+        const osc = ctx.createOscillator();
+        const sg = ctx.createGain();
+        osc.type = shimmerOffset === 12 ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(midiToFreq(leadMidi + shimmerOffset), t0);
+        sg.gain.setValueAtTime(0.001, t0);
+        sg.gain.linearRampToValueAtTime(0.095, t0 + 0.008);
+        sg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.26);
+        osc.connect(sg);
+        sg.connect(out);
+        osc.start(t0);
+        osc.stop(t0 + 0.27);
+      }
+    }
+  }
+
+  /**
+   * Subtle in-key muted synth pluck when player jams freely in empty air between notes.
+   */
+  playJamGhostTap(chordRoot: number): void {
+    const dest = this.getDest();
+    if (!dest) return;
+    const { ctx, out } = dest;
+    const t0 = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(midiToFreq(chordRoot + 12), t0);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(950, t0);
+    g.gain.setValueAtTime(0.001, t0);
+    g.gain.linearRampToValueAtTime(0.08, t0 + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.065);
+
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(out);
+    osc.start(t0);
+    osc.stop(t0 + 0.075);
+    this.playHat(t0, false, 0.09);
+  }
+
   playChipPulse(
     time: number,
     midiNote: number,
@@ -334,35 +612,88 @@ export class StudioAudioEngine {
     this.playChipPulse(time, midiNote, durSec, level, 'triangle');
   }
 
+  private playBombBoom(time: number): void {
+    const dest = this.getDest();
+    if (!dest || !this.noiseBuffer) return;
+    const { ctx, out } = dest;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1800, time);
+    lp.frequency.exponentialRampToValueAtTime(130, time + 0.34);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.36, time);
+    g.gain.exponentialRampToValueAtTime(0.001, time + 0.36);
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(out);
+    src.start(time);
+    src.stop(time + 0.37);
+  }
+
   playChipPopArp(combo: number, onBeat: boolean, isBomb = false): void {
+    if (onBeat) {
+      this.playOnBeatSuperPop(combo, isBomb);
+      return;
+    }
     const dest = this.getDest();
     if (!dest) return;
     const { ctx, out } = dest;
     const t0 = ctx.currentTime;
+
+    // Crisp 8-bit pop thump (140Hz -> 60Hz triangle kicklet)
+    const thump = ctx.createOscillator();
+    const thumpG = ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(140, t0);
+    thump.frequency.exponentialRampToValueAtTime(60, t0 + 0.07);
+    thumpG.gain.setValueAtTime(0.24, t0);
+    thumpG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.08);
+    thump.connect(thumpG);
+    thumpG.connect(out);
+    thump.start(t0);
+    thump.stop(t0 + 0.09);
+
     const transpose = Math.min(12, Math.floor(combo / 2));
     const base = 60 + transpose;
-    const steps = onBeat ? [0, 4, 7, 12] : [0, 4, 7];
-
+    const steps = [0, 4, 7, 12];
     for (let i = 0; i < steps.length; i++) {
-      const start = t0 + i * 0.032;
-      this.playChipPulse(start, base + steps[i], 0.11, onBeat ? 0.15 : 0.1, 'square');
+      this.playChipPulse(t0 + i * 0.032, base + steps[i], 0.11, 0.11, 'square');
     }
 
-    if (isBomb && this.noiseBuffer) {
-      const src = ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(1600, t0);
-      lp.frequency.exponentialRampToValueAtTime(160, t0 + 0.28);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.32, t0);
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.3);
-      src.connect(lp);
-      lp.connect(g);
-      g.connect(out);
-      src.start(t0);
-      src.stop(t0 + 0.31);
+    if (isBomb) {
+      this.playBombBoom(t0);
+    }
+  }
+
+  /**
+   * Signature celebratory jackpot sound exclusively for ON-BEAT 10 clears.
+   */
+  playOnBeatSuperPop(combo: number, isBomb = false): void {
+    const dest = this.getDest();
+    if (!dest) return;
+    const { ctx } = dest;
+    const t0 = ctx.currentTime;
+
+    // Punchy rhythm kick + clap
+    this.playKick(t0, 0.92);
+    this.playClap(t0 + 0.006, 0.28);
+
+    const transpose = Math.min(12, Math.floor(combo / 2));
+    const base = 64 + transpose;
+
+    // Dual-voice harmony chord stab
+    this.playRaveStab(t0, base, 0.18, 0.14);
+
+    // Sparkling 6-note high-speed octave cascade
+    const cascade = [0, 4, 7, 11, 12, 16];
+    for (let i = 0; i < cascade.length; i++) {
+      this.playChipPulse(t0 + i * 0.025, base + 12 + cascade[i], 0.12, 0.13, 'square');
+    }
+
+    if (isBomb) {
+      this.playBombBoom(t0);
     }
   }
 

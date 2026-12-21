@@ -119,14 +119,34 @@ async function runTests() {
     assert.strictEqual(decodeChallengePayload(tampered), null);
     assert.strictEqual(decodeChallengePayload('?c=invalid.token.1234'), null);
 
-    // 3. Pulse Hero stage progression & musical pattern integrity
+    // 3. Pulse Hero stage progression & musical pattern integrity (zero orphan off-beats)
     for (let s = 0; s <= 7; s++) {
       const spec = getStageSpec(s);
-      assert(spec.bpm >= 124 && spec.bpm <= 172, `Unexpected BPM ${spec.bpm}`);
-      assert(spec.bassNotes.length === 16);
+      assert(spec.bpm >= 126 && spec.bpm <= 172, `Unexpected BPM ${spec.bpm}`);
+      assert.strictEqual(spec.bassNotes.length, 16);
+      assert.strictEqual(spec.jamMelody.length, 16);
+      assert.strictEqual(spec.arpNotes.length, 16);
+      assert.strictEqual(spec.chordRoots.length, 4);
       let stageHits = 0;
       for (let b = 0; b < BEATS_PER_STAGE; b++) {
         const evs = getEnemyEventsForBeat(s, b);
+        if (s === 0) {
+          assert(
+            evs.every((e) => e.offsetInBeat === 0),
+            `Stage 0 beat ${b} must use downbeats only`
+          );
+        }
+        const hasOffBeat = evs.some((e) => e.offsetInBeat === 0.5);
+        if (hasOffBeat) {
+          assert(
+            evs.some((e) => e.offsetInBeat === 0),
+            `Stage ${s} beat ${b} has orphan 0.5 off-beat without downbeat anchor`
+          );
+        }
+        for (const ev of evs) {
+          assert(Number.isFinite(ev.jamMidi) && ev.jamMidi >= 48, `Invalid jamMidi ${ev.jamMidi}`);
+          assert(Number.isFinite(ev.chordRoot) && ev.chordRoot >= 30, `Invalid chordRoot ${ev.chordRoot}`);
+        }
         stageHits += evs.length;
       }
       assert(stageHits >= 12, `Stage ${s} has too few hits: ${stageHits}`);

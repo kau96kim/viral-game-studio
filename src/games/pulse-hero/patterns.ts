@@ -12,6 +12,9 @@ export interface StageThemeSpec {
   bgBottom: string;
   bgStyle: 'grid' | 'rain' | 'tunnel' | 'warp' | 'prism';
   bassNotes: number[];
+  chordRoots: [number, number, number, number];
+  jamMelody: number[];
+  arpNotes: number[];
   cutoffBase: number;
 }
 
@@ -19,13 +22,15 @@ export interface EnemySpawnSpec {
   offsetInBeat: 0 | 0.5;
   kind: EnemyKind;
   lane: -1 | 0 | 1;
+  jamMidi: number;
+  chordRoot: number;
 }
 
 export const BEATS_PER_STAGE = 32;
 
 const BASE_STAGES: Omit<StageThemeSpec, 'index'>[] = [
   {
-    bpm: 124,
+    bpm: 126,
     codeName: 'STAGE 01',
     titleKo: '서울 언더그라운드',
     titleEn: 'SEOUL UNDERGROUND',
@@ -34,12 +39,15 @@ const BASE_STAGES: Omit<StageThemeSpec, 'index'>[] = [
     bgTop: '#050817',
     bgBottom: '#0b1838',
     bgStyle: 'grid',
-    // A minor driving techno riff (A1, A1, C2, D2, A1, G1, A1, E2)
+    // A minor driving club bass (Am -> F -> C -> G)
     bassNotes: [33, 33, 36, 38, 33, 31, 33, 40, 33, 33, 36, 38, 43, 40, 38, 36],
-    cutoffBase: 760
+    chordRoots: [45, 41, 48, 43],
+    jamMelody: [69, 72, 76, 74, 72, 69, 76, 79, 81, 79, 76, 74, 72, 74, 76, 81],
+    arpNotes: [57, 60, 64, 60, 53, 57, 60, 57, 60, 64, 67, 64, 55, 59, 62, 59],
+    cutoffBase: 820
   },
   {
-    bpm: 132,
+    bpm: 134,
     codeName: 'STAGE 02',
     titleKo: '신주쿠 오버드라이브',
     titleEn: 'SHINJUKU OVERDRIVE',
@@ -48,9 +56,12 @@ const BASE_STAGES: Omit<StageThemeSpec, 'index'>[] = [
     bgTop: '#12051e',
     bgBottom: '#290b3d',
     bgStyle: 'rain',
-    // F# minor dark cyber riff
+    // F# minor neon cyber progression (F#m -> D -> A -> E)
     bassNotes: [30, 30, 33, 37, 30, 35, 33, 30, 30, 37, 35, 33, 42, 37, 35, 33],
-    cutoffBase: 980
+    chordRoots: [42, 38, 45, 40],
+    jamMelody: [66, 69, 73, 71, 69, 66, 73, 76, 78, 76, 73, 71, 69, 71, 73, 80],
+    arpNotes: [54, 57, 61, 57, 50, 54, 57, 54, 57, 61, 64, 61, 52, 56, 59, 56],
+    cutoffBase: 1020
   },
   {
     bpm: 140,
@@ -62,9 +73,12 @@ const BASE_STAGES: Omit<StageThemeSpec, 'index'>[] = [
     bgTop: '#06140c',
     bgBottom: '#162b10',
     bgStyle: 'tunnel',
-    // Phrygian acid squelch (E1, F1, G1, E1, B1, F1)
+    // E Phrygian hypnotic acid rave (E -> F -> G -> E)
     bassNotes: [28, 29, 28, 31, 28, 35, 29, 28, 28, 29, 31, 35, 40, 35, 31, 29],
-    cutoffBase: 1220
+    chordRoots: [40, 41, 43, 40],
+    jamMelody: [64, 65, 67, 71, 67, 65, 64, 71, 76, 74, 71, 67, 65, 67, 71, 76],
+    arpNotes: [52, 55, 59, 55, 53, 57, 60, 57, 55, 59, 62, 59, 52, 59, 64, 59],
+    cutoffBase: 1260
   },
   {
     bpm: 148,
@@ -76,9 +90,12 @@ const BASE_STAGES: Omit<StageThemeSpec, 'index'>[] = [
     bgTop: '#1a060b',
     bgBottom: '#330c14',
     bgStyle: 'warp',
-    // G minor high energy riff
+    // G minor peak-time festival progression (Gm -> Eb -> Bb -> F)
     bassNotes: [31, 31, 34, 38, 31, 43, 38, 34, 31, 31, 36, 39, 43, 41, 38, 36],
-    cutoffBase: 1450
+    chordRoots: [43, 39, 46, 41],
+    jamMelody: [67, 70, 74, 72, 70, 67, 74, 77, 79, 77, 74, 72, 70, 74, 79, 82],
+    arpNotes: [55, 58, 62, 58, 51, 55, 58, 55, 58, 62, 65, 62, 53, 57, 60, 57],
+    cutoffBase: 1480
   },
   {
     bpm: 156,
@@ -90,9 +107,12 @@ const BASE_STAGES: Omit<StageThemeSpec, 'index'>[] = [
     bgTop: '#070a1c',
     bgBottom: '#1e103b',
     bgStyle: 'prism',
-    // D minor rave climax
+    // D minor rave climax (Dm -> Bb -> F -> A)
     bassNotes: [26, 38, 29, 33, 26, 38, 31, 33, 26, 38, 34, 33, 41, 38, 36, 33],
-    cutoffBase: 1700
+    chordRoots: [38, 46, 41, 45],
+    jamMelody: [62, 65, 69, 74, 77, 74, 69, 65, 69, 74, 77, 79, 81, 79, 77, 74],
+    arpNotes: [50, 53, 57, 62, 58, 62, 65, 62, 53, 57, 60, 65, 57, 61, 64, 61],
+    cutoffBase: 1720
   }
 ];
 
@@ -114,99 +134,130 @@ export function getStageSpec(stageIndex: number): StageThemeSpec {
 }
 
 /**
- * Deterministic musical spawn pattern for a given stage and beat index (0..31).
- * Beats 29..31 ease slightly during riser sweep, ending with a satisfying beat-32 drop!
+ * Deterministic groove-locked spawn pattern for a given stage and beat index (0..31).
+ * Invariant: Stage 0 uses 100% downbeats (0 only). In Stages 1+, any 0.5 twin hit ONLY
+ * appears paired with a downbeat (0) on the exact same beat for natural "ta-dak!" rhythm.
  */
 export function getEnemyEventsForBeat(stageIndex: number, localBeatInStage: number): EnemySpawnSpec[] {
+  const stage = getStageSpec(stageIndex);
   const b = ((localBeatInStage % BEATS_PER_STAGE) + BEATS_PER_STAGE) % BEATS_PER_STAGE;
   const phraseBeat = b % 8;
+  const chordRoot = stage.chordRoots[Math.floor(b / 8) % 4];
+  const jamMidi = stage.jamMelody[b % stage.jamMelody.length];
+  const twinMidi = stage.jamMelody[(b + 1) % stage.jamMelody.length];
 
-  // Riser section (beats 28..31): dramatic 2-hit build into the Stage Drop
-  if (b === 28) return [{ offsetInBeat: 0, kind: 'heavy', lane: 0 }];
+  // Riser section (beats 28..31): energetic build into beat-32 Stage Drop
+  if (b === 28) {
+    return [{ offsetInBeat: 0, kind: 'heavy', lane: 0, jamMidi, chordRoot }];
+  }
   if (b === 29) return [];
-  if (b === 30) return [{ offsetInBeat: 0, kind: 'drone', lane: 0 }];
-  if (b === 31) return [{ offsetInBeat: 0, kind: 'twin', lane: 0 }];
+  if (b === 30) {
+    return [{ offsetInBeat: 0, kind: 'drone', lane: 0, jamMidi, chordRoot }];
+  }
+  if (b === 31) {
+    const riser: EnemySpawnSpec[] = [
+      { offsetInBeat: 0, kind: 'drone', lane: 0, jamMidi, chordRoot }
+    ];
+    if (stageIndex >= 1) {
+      riser.push({ offsetInBeat: 0.5, kind: 'twin', lane: 1, jamMidi: twinMidi, chordRoot });
+    }
+    return riser;
+  }
 
-  const lanes: Array<-1 | 0 | 1> = [-1, 0, 1, 0, 1, 0, -1, 0];
+  const lanes: Array<-1 | 0 | 1> = [-1, 0, 1, 0, -1, 0, 0, 0];
   const lane = lanes[phraseBeat];
 
   if (stageIndex === 0) {
-    // Stage 1 (124 BPM): clean groovy quarters + breathing space
-    if (phraseBeat === 0 || phraseBeat === 2 || phraseBeat === 4 || phraseBeat === 6) {
-      return [{ offsetInBeat: 0, kind: 'drone', lane }];
-    }
-    if (b >= 16 && phraseBeat === 7) {
-      return [{ offsetInBeat: 0, kind: 'heavy', lane: 0 }];
-    }
-    return [];
+    // Stage 0 (126 BPM): 100% integer 4/4 downbeats! 1-2-3-[rest], 5-6-HEAVY-[rest]
+    if (phraseBeat === 3 || phraseBeat === 7) return [];
+    return [
+      {
+        offsetInBeat: 0,
+        kind: phraseBeat === 6 ? 'heavy' : 'drone',
+        lane,
+        jamMidi,
+        chordRoot
+      }
+    ];
   }
 
   if (stageIndex === 1) {
-    // Stage 2 (132 BPM): introduces off-beat twin strikers on phrase beat 5.5
-    if (phraseBeat === 0 || phraseBeat === 2 || phraseBeat === 4) {
-      return [{ offsetInBeat: 0, kind: 'drone', lane }];
+    // Stage 1 (134 BPM): clean downbeats + connected 5 -> 5.5 -> 6(heavy) rave fill
+    if (phraseBeat === 0 || phraseBeat === 1 || phraseBeat === 2) {
+      return [{ offsetInBeat: 0, kind: 'drone', lane, jamMidi, chordRoot }];
     }
     if (phraseBeat === 5) {
-      return [{ offsetInBeat: 0.5, kind: 'twin', lane: 1 }];
+      return [
+        { offsetInBeat: 0, kind: 'drone', lane: -1, jamMidi, chordRoot },
+        { offsetInBeat: 0.5, kind: 'twin', lane: 1, jamMidi: twinMidi, chordRoot }
+      ];
     }
     if (phraseBeat === 6) {
-      return [{ offsetInBeat: 0, kind: 'heavy', lane: 0 }];
+      return [{ offsetInBeat: 0, kind: 'heavy', lane: 0, jamMidi, chordRoot }];
     }
     return [];
   }
 
   if (stageIndex === 2) {
-    // Stage 3 (140 BPM): syncopated acid groove + heavy guards
-    if (phraseBeat === 0 || phraseBeat === 3 || phraseBeat === 6) {
-      return [{ offsetInBeat: 0, kind: phraseBeat === 6 ? 'heavy' : 'drone', lane }];
+    // Stage 2 (140 BPM): driving acid groove with 2 -> 2.5 -> 3(heavy)
+    if (phraseBeat === 0 || phraseBeat === 1 || phraseBeat === 5) {
+      return [{ offsetInBeat: 0, kind: 'drone', lane, jamMidi, chordRoot }];
     }
-    if (phraseBeat === 1) {
-      return [{ offsetInBeat: 0.5, kind: 'twin', lane: -1 }];
-    }
-    if (phraseBeat === 4) {
+    if (phraseBeat === 2) {
       return [
-        { offsetInBeat: 0, kind: 'drone', lane: 0 },
-        { offsetInBeat: 0.5, kind: 'twin', lane: 1 }
+        { offsetInBeat: 0, kind: 'drone', lane: -1, jamMidi, chordRoot },
+        { offsetInBeat: 0.5, kind: 'twin', lane: 1, jamMidi: twinMidi, chordRoot }
       ];
+    }
+    if (phraseBeat === 3 || phraseBeat === 6) {
+      return [{ offsetInBeat: 0, kind: 'heavy', lane: 0, jamMidi, chordRoot }];
     }
     return [];
   }
 
   if (stageIndex === 3) {
-    // Stage 4 (148 BPM): dense double-time calls
-    if (phraseBeat === 0 || phraseBeat === 2 || phraseBeat === 4) {
-      return [
-        { offsetInBeat: 0, kind: phraseBeat === 4 ? 'heavy' : 'drone', lane },
-        ...(phraseBeat === 2 ? [{ offsetInBeat: 0.5 as const, kind: 'twin' as const, lane: -1 as const }] : [])
-      ];
-    }
+    // Stage 3 (148 BPM): peak-time 1-2-3-HEAVY + 5-6-&-HEAVY
+    if (phraseBeat === 7) return [];
     if (phraseBeat === 5) {
-      return [{ offsetInBeat: 0, kind: 'drone', lane: 1 }];
-    }
-    if (phraseBeat === 6) {
       return [
-        { offsetInBeat: 0, kind: 'heavy', lane: 0 },
-        { offsetInBeat: 0.5, kind: 'twin', lane: 1 }
+        { offsetInBeat: 0, kind: 'drone', lane: -1, jamMidi, chordRoot },
+        { offsetInBeat: 0.5, kind: 'twin', lane: 1, jamMidi: twinMidi, chordRoot }
       ];
     }
-    return [];
+    return [
+      {
+        offsetInBeat: 0,
+        kind: phraseBeat === 3 || phraseBeat === 6 ? 'heavy' : 'drone',
+        lane,
+        jamMidi,
+        chordRoot
+      }
+    ];
   }
 
-  // Stage 5+ (156+ BPM): intense peak-time rave flow with 1-beat breath on 7
+  // Stage 4+ (156+ BPM): euphoric climax chains with clean breath on beat 7
   if (phraseBeat === 7) return [];
   if (phraseBeat === 1 || phraseBeat === 5) {
     return [
-      { offsetInBeat: 0, kind: 'drone', lane },
-      { offsetInBeat: 0.5, kind: 'twin', lane: (lane === 1 ? -1 : 1) }
+      { offsetInBeat: 0, kind: 'drone', lane: -1, jamMidi, chordRoot },
+      { offsetInBeat: 0.5, kind: 'twin', lane: 1, jamMidi: twinMidi, chordRoot }
     ];
   }
-  return [{ offsetInBeat: 0, kind: phraseBeat === 6 ? 'heavy' : 'drone', lane }];
+  return [
+    {
+      offsetInBeat: 0,
+      kind: phraseBeat === 3 || phraseBeat === 6 ? 'heavy' : 'drone',
+      lane,
+      jamMidi,
+      chordRoot
+    }
+  ];
 }
 
 export function computePulseHeroRank(score: number, stageReached: number, maxCombo: number): string {
-  if (score >= 90000 || (stageReached >= 5 && maxCombo >= 60)) return 'S+ RAVE GOD';
-  if (score >= 52000 || stageReached >= 4) return 'S';
-  if (score >= 26000 || stageReached >= 3) return 'A';
-  if (score >= 10000 || stageReached >= 2) return 'B';
+  if (score >= 95000 || (stageReached >= 5 && maxCombo >= 60)) return 'S+ RAVE GOD';
+  if (score >= 54000 || stageReached >= 4) return 'S';
+  if (score >= 28000 || stageReached >= 3) return 'A';
+  if (score >= 11000 || stageReached >= 2) return 'B';
   return 'C';
 }

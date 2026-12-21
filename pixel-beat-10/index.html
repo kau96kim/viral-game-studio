@@ -82,16 +82,49 @@
         border-radius: 10px;
         padding: 4px 12px;
         text-align: center;
+        transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+      }
+      .timer-pill.boost-pop {
+        transform: scale(1.22);
+        border-color: #4ade80;
+        box-shadow: 0 0 22px rgba(74, 222, 128, 0.85);
       }
       .beat-bar {
         width: min(100%, 490px);
         display: flex;
         align-items: center;
         gap: 8px;
-        background: rgba(10, 8, 24, 0.75);
+        background: rgba(10, 8, 24, 0.78);
         border: 2px solid rgba(255, 255, 255, 0.14);
         border-radius: 10px;
         padding: 5px 10px;
+      }
+      .beat-pulse-strip {
+        position: relative;
+        width: 82px;
+        height: 20px;
+        background: rgba(255, 255, 255, 0.07);
+        border-radius: 999px;
+        overflow: hidden;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      #beat-dot-l, #beat-dot-r {
+        position: absolute;
+        width: 9px;
+        height: 9px;
+        border-radius: 999px;
+        background: #00f5d4;
+        box-shadow: 0 0 8px #00f5d4;
+        top: 50%;
+        margin-top: -4.5px;
+      }
+      #beat-dot-c {
+        font-size: 13px;
+        z-index: 2;
+        transition: transform 0.06s ease;
       }
       #beat-heart {
         font-size: 18px;
@@ -105,7 +138,7 @@
       }
       #beat-window-badge.on-beat {
         color: #4ade80;
-        text-shadow: 0 0 10px rgba(74, 222, 128, 0.65);
+        text-shadow: 0 0 12px rgba(74, 222, 128, 0.8);
       }
       .fever-mini {
         width: 84px;
@@ -150,6 +183,15 @@
         border-radius: 10px;
         box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
         touch-action: none;
+        transition: border-color 0.08s ease, box-shadow 0.08s ease;
+      }
+      #board-canvas.on-beat-ready {
+        border-color: rgba(74, 222, 128, 0.85);
+        box-shadow: 0 0 26px rgba(74, 222, 128, 0.45);
+      }
+      #board-canvas.rhythm-surge {
+        border-color: #00f5d4;
+        box-shadow: 0 0 38px rgba(0, 245, 212, 0.78), 0 0 18px rgba(255, 46, 147, 0.65);
       }
       .tray-bar {
         width: min(100%, 490px);
@@ -365,6 +407,11 @@
 
       <div class="beat-bar">
         <div id="beat-heart">👾</div>
+        <div class="beat-pulse-strip">
+          <span id="beat-dot-l"></span>
+          <span id="beat-dot-c">⚡</span>
+          <span id="beat-dot-r"></span>
+        </div>
         <div id="beat-window-badge"></div>
         <div class="fever-mini"><div id="fever-fill"></div></div>
       </div>

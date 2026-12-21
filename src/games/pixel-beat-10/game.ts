@@ -19,14 +19,32 @@ import {
   type PixelGrid
 } from './board';
 
+interface PopTileGhost {
+  row: number;
+  col: number;
+  value: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+interface ImplodeBoxEffect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
 type GamePhase = 'title' | 'playing' | 'revive_offer' | 'result';
 
 const GAME_ID = 'pixel-beat-10';
 const START_TIME_SEC = 60.0;
 const MAX_TIME_SEC = 75.0;
-const ON_BEAT_WINDOW_MS = 128;
+const ON_BEAT_WINDOW_MS = 140;
 
-// Cute retro pixel gem palette for digits 1..9
 const DIGIT_COLORS: Record<number, { fill: string; border: string; text: string }> = {
   1: { fill: '#ff5d8f', border: '#ffacc5', text: '#ffffff' },
   2: { fill: '#ff9e00', border: '#ffd166', text: '#1a0f00' },
@@ -39,7 +57,6 @@ const DIGIT_COLORS: Record<number, { fill: string; border: string; text: string 
   9: { fill: '#fb7185', border: '#fecdd3', text: '#2b0610' }
 };
 
-// Catchy 8-bit chiptune loop (C major / A minor arcade progression)
 const CHIP_LEAD = [
   72, 76, 79, 76, 84, 79, 76, 72,
   74, 77, 81, 77, 83, 79, 74, 71,
@@ -62,11 +79,15 @@ const ctx = canvas.getContext('2d')!;
 // DOM Refs
 const scoreEl = document.getElementById('hud-score')!;
 const timerEl = document.getElementById('hud-timer')!;
+const timerPillEl = document.querySelector('.timer-pill') as HTMLElement;
 const waveEl = document.getElementById('hud-wave')!;
 const comboEl = document.getElementById('hud-combo')!;
 const feverFillEl = document.getElementById('fever-fill')!;
 const tapTrayEl = document.getElementById('tap-tray')!;
 const beatHeartEl = document.getElementById('beat-heart')!;
+const beatDotL = document.getElementById('beat-dot-l')!;
+const beatDotR = document.getElementById('beat-dot-r')!;
+const beatDotC = document.getElementById('beat-dot-c')!;
 const beatWindowBadgeEl = document.getElementById('beat-window-badge')!;
 const rivalBoxEl = document.getElementById('rival-box')!;
 const rivalLabelEl = document.getElementById('rival-label')!;
@@ -105,6 +126,12 @@ let feverCharge = 0;
 let feverTimeLeft = 0;
 let nextChipStep = 0;
 
+// VFX states
+let popGhosts: PopTileGhost[] = [];
+let implodeBoxes: ImplodeBoxEffect[] = [];
+let onBeatSurge = 0;
+let timerBoostTimer = 0;
+
 // Board layout metrics
 let boardCssW = 350;
 let boardCssH = 400;
@@ -127,6 +154,10 @@ const rivalChallenge: ChallengePayload | null = (() => {
   const decoded = decodeChallengePayload(window.location.search);
   return decoded && decoded.g === GAME_ID ? decoded : null;
 })();
+
+function getHeardAudioTime(): number {
+  return Math.max(0, audio.currentTime - audio.getOutputLatencySec());
+}
 
 function showToast(msg: string): void {
   toastEl.textContent = msg;
@@ -205,16 +236,24 @@ function updateTapTrayUi(): void {
   }
   const vals = tapChain.map((c) => grid[c.row][c.col].value);
   const sum = vals.reduce((acc, v) => acc + v, 0);
-  tapTrayEl.innerHTML = vals
-    .map((v) => `<span class="tray-chip">${v}</span>`)
-    .join('<span class="tray-plus">+</span>') + `<span class="tray-eq">= ${sum}</span>`;
+  tapTrayEl.innerHTML =
+    vals.map((v) => `<span class="tray-chip">${v}</span>`).join('<span class="tray-plus">+</span>') +
+    `<span class="tray-eq"> = ${sum}</span>`;
 }
 
 function updateHud(): void {
   const theme = getPixelWaveTheme(waveIndex);
   scoreEl.textContent = Math.floor(score).toLocaleString('en-US');
   timerEl.textContent = `${Math.max(0, timeLeft).toFixed(1)}s`;
-  timerEl.style.color = feverTimeLeft > 0 ? '#38bdf8' : timeLeft <= 10 ? '#fb7185' : '#ffffff';
+  timerEl.style.color =
+    timerBoostTimer > 0
+      ? '#4ade80'
+      : feverTimeLeft > 0
+        ? '#38bdf8'
+        : timeLeft <= 10
+          ? '#fb7185'
+          : '#ffffff';
+  timerPillEl.classList.toggle('boost-pop', timerBoostTimer > 0);
 
   waveEl.textContent = `WAVE ${waveIndex + 1} · ${theme.bpm} BPM`;
   comboEl.textContent = `${combo} COMBO`;
@@ -262,6 +301,10 @@ async function startNewRun(): Promise<void> {
   timeLeft = START_TIME_SEC;
   feverCharge = 0;
   feverTimeLeft = 0;
+  popGhosts = [];
+  implodeBoxes = [];
+  onBeatSurge = 0;
+  timerBoostTimer = 0;
   tapChain = [];
   hintCells = [];
   hintTimer = 0;
@@ -277,21 +320,21 @@ function scheduleChiptuneLoop(): void {
   const horizonSec = audio.currentTime + 0.14;
 
   while (true) {
-    const stepBeat = nextChipStep * 0.5; // 8th-note grid
+    const stepBeat = nextChipStep * 0.5;
     const stepTime = clock.getTimeForBeat(stepBeat);
     if (stepTime > horizonSec) break;
 
     const noteIdx = nextChipStep % CHIP_LEAD.length;
     const octaveLift = feverTimeLeft > 0 ? 12 : 0;
     const leadMidi = CHIP_LEAD[noteIdx] + octaveLift;
-    audio.playChipPulse(stepTime, leadMidi, 0.12, 0.075, 'square');
+    audio.playChipPulse(stepTime, leadMidi, 0.12, 0.08, 'square');
 
     if (nextChipStep % 2 === 0) {
       const bassNote = CHIP_BASS[Math.floor(nextChipStep / 2) % CHIP_BASS.length];
-      audio.playChipBass(stepTime, bassNote, 0.16, 0.12);
-      audio.playHat(stepTime, false, 0.08);
+      audio.playChipBass(stepTime, bassNote, 0.16, 0.13);
+      audio.playKick(stepTime, 0.65);
     } else {
-      audio.playHat(stepTime, true, 0.06);
+      audio.playHat(stepTime, true, 0.08);
     }
 
     nextChipStep += 1;
@@ -308,8 +351,15 @@ function cellCenterPx(cell: CellCoord): { x: number; y: number } {
 function executeValidClear(selected: CellCoord[]): void {
   if (selected.length < 2) return;
 
-  const beatDeltaMs = Math.abs(clock.getNearestBeatDeltaMs(audio.currentTime, 1));
+  const beatDeltaMs = Math.abs(clock.getNearestBeatDeltaMs(getHeardAudioTime(), 1));
   const onBeat = beatDeltaMs <= ON_BEAT_WINDOW_MS;
+
+  // Snapshot coordinates before clearing for PopTileGhost + ImplodeBoxEffect
+  const snapshotValues = selected.map((c) => ({
+    row: c.row,
+    col: c.col,
+    value: grid[c.row][c.col].value
+  }));
 
   const res = applyClear(grid, selected);
   if (res.clearedCells.length === 0) return;
@@ -323,7 +373,6 @@ function executeValidClear(selected: CellCoord[]): void {
   hintCells = [];
   hintTimer = 0;
 
-  // Score calculation: tiles * 100 * comboMult * beatMult * feverMult * bombMult
   const comboMult = 1 + Math.min(2.5, (combo - 1) * 0.15);
   const beatMult = onBeat ? 1.5 : 1.0;
   const feverMult = feverTimeLeft > 0 ? 2.0 : 1.0;
@@ -333,72 +382,204 @@ function executeValidClear(selected: CellCoord[]): void {
   );
   score += earned;
 
-  // Time bonus on-beat & bomb clears
   if (onBeat) {
     timeLeft = Math.min(MAX_TIME_SEC, timeLeft + 1.2);
+    timerBoostTimer = 0.45;
   }
   if (res.bombTriggered) {
     timeLeft = Math.min(MAX_TIME_SEC, timeLeft + 2.0);
+    timerBoostTimer = 0.55;
   }
 
-  // Fever buildup
   if (feverTimeLeft <= 0) {
     feverCharge = Math.min(100, feverCharge + (onBeat ? 26 : 14) + (selected.length >= 3 ? 10 : 0));
     if (feverCharge >= 100) {
       feverCharge = 0;
       feverTimeLeft = 8.0;
       audio.playLevelUpFanfare();
-      juice.addFlash('#38bdf8', 0.35, 2.2);
-      juice.spawnPopup(boardCssW / 2, boardCssH * 0.35, 'FEVER RUSH!', '#38bdf8', 1.2, 'TIMER PAUSED + 2X');
+      juice.addFlash('#38bdf8', 0.38, 2.2);
+      juice.spawnCrossBeams(
+        boardCssW / 2,
+        boardCssH * 0.5,
+        Math.max(boardCssW, boardCssH),
+        '#38bdf8',
+        '#fde047',
+        Math.PI / 4
+      );
+      juice.spawnPopup(
+        boardCssW / 2,
+        boardCssH * 0.35,
+        'FEVER RUSH!',
+        '#38bdf8',
+        1.25,
+        'TIMER PAUSED + 2X',
+        '#38bdf8'
+      );
     }
   }
 
-  // Visual & Audio Juice!
-  audio.playChipPopArp(combo, onBeat, res.bombTriggered);
-  if (res.bombTriggered) {
-    juice.addHitstop(36);
-    juice.addShake(12, 220);
-    juice.addFlash('#facc15', 0.32, 3.0);
-    juice.vibrate([20, 15, 28]);
-  } else if (onBeat) {
-    juice.addHitstop(22);
-    juice.addShake(7, 140);
-    juice.addFlash('#ffffff', 0.14, 5.0);
-    juice.vibrate(16);
-  } else {
-    juice.addShake(3.5, 90);
-    juice.vibrate(8);
-  }
-
-  // Spawn pixel confetti per popped tile
+  // Spawn PopTileGhost for every cleared tile + ImplodeBoxEffect on cleared bounding box
+  let minR = BOARD_ROWS;
+  let maxR = -1;
+  let minC = BOARD_COLS;
+  let maxC = -1;
   let avgX = 0;
   let avgY = 0;
+
   for (let i = 0; i < res.clearedCells.length; i++) {
     const c = res.clearedCells[i];
+    minR = Math.min(minR, c.row);
+    maxR = Math.max(maxR, c.row);
+    minC = Math.min(minC, c.col);
+    maxC = Math.max(maxC, c.col);
     const center = cellCenterPx(c);
     avgX += center.x;
     avgY += center.y;
-    const col = DIGIT_COLORS[c.value]?.fill ?? '#ffffff';
-    juice.spawnBurst(center.x, center.y, res.bombTriggered ? 10 : 6, [col, '#ffffff', '#facc15'], {
-      speed: res.bombTriggered ? 280 : 190,
-      size: 6,
-      shape: 'square',
-      gravity: 340,
-      life: 0.42
+    const tileCol = DIGIT_COLORS[c.value]?.fill ?? '#ffffff';
+
+    popGhosts.push({
+      row: c.row,
+      col: c.col,
+      value: c.value,
+      color: tileCol,
+      life: 0.24,
+      maxLife: 0.24
     });
+
+    // Tile burst particles differentiated cleanly by Tier!
+    if (res.bombTriggered) {
+      juice.spawnBurst(center.x, center.y, 12, ['#f97316', '#ef4444', '#fde047'], {
+        speed: 340,
+        size: 7,
+        shape: 'square',
+        gravity: 340,
+        life: 0.52
+      });
+      juice.spawnBurst(center.x, center.y, 6, ['#fde047', '#ffffff'], {
+        speed: 380,
+        size: 6,
+        shape: 'shard',
+        gravity: 280,
+        life: 0.45
+      });
+    } else if (onBeat) {
+      juice.spawnBurst(center.x, center.y, 8, [tileCol, '#00f5d4', '#ff2e93', '#fde047'], {
+        speed: 280,
+        size: 6.5,
+        shape: 'shard',
+        gravity: 260,
+        life: 0.48
+      });
+    } else {
+      juice.spawnBurst(center.x, center.y, 7, [tileCol, '#ffffff'], {
+        speed: 230,
+        size: 5.5,
+        shape: 'square',
+        gravity: 340,
+        life: 0.42
+      });
+      juice.spawnBurst(center.x, center.y, 3, [tileCol, '#fde047'], {
+        speed: 260,
+        size: 5,
+        shape: 'shard',
+        gravity: 290,
+        life: 0.38
+      });
+    }
   }
+  void snapshotValues;
+
   avgX /= res.clearedCells.length;
   avgY /= res.clearedCells.length;
 
-  const label = res.bombTriggered
-    ? `MEGA BLAST! +${earned}`
-    : onBeat
-      ? `ON-BEAT! +${earned}`
-      : `+${earned}`;
-  const sub = onBeat ? '+1.2s · 1.5x' : selected.length >= 3 ? 'BOMB SPAWNED!' : undefined;
-  juice.spawnPopup(avgX, avgY, label, onBeat ? '#fde047' : '#ffffff', onBeat ? 1.05 : 0.9, sub);
+  implodeBoxes.push({
+    x: offsetX + minC * cellSize,
+    y: offsetY + minR * cellSize,
+    w: (maxC - minC + 1) * cellSize,
+    h: (maxR - minR + 1) * cellSize,
+    color: res.bombTriggered ? '#f97316' : onBeat ? '#00f5d4' : '#ffffff',
+    life: onBeat ? 0.36 : 0.24,
+    maxLife: onBeat ? 0.36 : 0.24
+  });
 
-  // Check wave completion (either zero moves OR <= 8 tiles left)
+  // Audio + 3-Tier Distinct Visual Spectacle!
+  audio.playChipPopArp(combo, onBeat, res.bombTriggered);
+
+  if (res.bombTriggered) {
+    // Tier 3: Fiery 3x3 Mega Bomb Blast
+    juice.addHitstop(46);
+    juice.addShake(17, 260);
+    juice.addFlash('#f97316', 0.36, 3.0);
+    juice.spawnRing(avgX, avgY, 210, '#ef4444', 6, 0.45);
+    juice.spawnRing(avgX, avgY, 135, '#fde047', 4, 0.36);
+    juice.vibrate([26, 18, 34]);
+    if (onBeat) {
+      onBeatSurge = 1.0;
+      juice.spawnCrossBeams(avgX, avgY, Math.max(boardCssW, boardCssH), '#00f5d4', '#ff2e93', 0);
+    }
+    juice.spawnPopup(
+      avgX,
+      avgY,
+      `💣 MEGA BLAST! +${earned}`,
+      '#f97316',
+      1.26,
+      onBeat ? 'ON-BEAT +3.2s!' : '+2.0s CRATER!',
+      '#ef4444'
+    );
+  } else if (onBeat) {
+    // Tier 2: Unmistakable Electric Rhythm Spectacle!
+    onBeatSurge = 1.0;
+    juice.addHitstop(34);
+    juice.addShake(12.5, 200);
+    juice.addFlash('#00f5d4', 0.24, 4.5);
+
+    // Dual neon cross-lasers + diagonal X slice!
+    const beamLen = Math.max(boardCssW, boardCssH) * 1.05;
+    juice.spawnCrossBeams(avgX, avgY, beamLen, '#00f5d4', '#ff2e93', 0);
+    juice.spawnCrossBeams(avgX, avgY, beamLen * 0.8, '#fde047', '#00f5d4', Math.PI / 4);
+
+    // Triple concentric shockwave rings
+    juice.spawnRing(avgX, avgY, 190, '#00f5d4', 6, 0.44);
+    juice.spawnRing(avgX, avgY, 145, '#ff2e93', 5, 0.38);
+    juice.spawnRing(avgX, avgY, 95, '#fde047', 4, 0.3);
+
+    // Exclusive rhythm star + floating musical note particles!
+    juice.spawnBurst(avgX, avgY, 16, ['#fde047', '#00f5d4', '#ff2e93', '#ffffff'], {
+      speed: 360,
+      size: 7.5,
+      shape: 'star',
+      gravity: 170,
+      life: 0.56
+    });
+    juice.spawnBurst(avgX, avgY, 8, ['#00f5d4', '#fde047', '#ff2e93'], {
+      speed: 250,
+      size: 8.5,
+      shape: 'note',
+      gravity: 140,
+      life: 0.68
+    });
+
+    juice.vibrate([20, 22, 30]);
+    juice.spawnPopup(
+      avgX,
+      avgY,
+      `⚡ RHYTHM 10! +${earned}`,
+      '#fde047',
+      1.24,
+      'x1.5 SCORE · +1.2s TIME!',
+      '#ff2e93'
+    );
+  } else {
+    // Tier 1: Crisp Arcade Shatter
+    juice.addHitstop(16);
+    juice.addShake(6.5, 130);
+    juice.addFlash('#ffffff', 0.1, 6.0);
+    juice.spawnRing(avgX, avgY, 105, '#ffffff', 4, 0.3);
+    juice.vibrate(10);
+    const sub = selected.length >= 3 ? '💣 BOMB SPAWNED!' : undefined;
+    juice.spawnPopup(avgX, avgY, `MAKE 10! +${earned}`, '#ffffff', 0.98, sub);
+  }
+
   const remaining = countRemainingTiles(grid);
   const nextMoves = findValidMoves(grid);
   if (remaining <= 8 || nextMoves.totalCount === 0) {
@@ -415,17 +596,27 @@ function advanceToNextWave(): void {
   clock.setBpm(nextTheme.bpm, audio.currentTime);
   grid = generateBalancedBoard();
   timeLeft = Math.min(MAX_TIME_SEC, timeLeft + 5.0);
+  timerBoostTimer = 0.6;
 
   audio.playLevelUpFanfare();
   juice.addFlash(nextTheme.accent, 0.38, 2.0);
-  juice.addShake(10, 220);
+  juice.addShake(11, 240);
+  juice.spawnCrossBeams(
+    boardCssW / 2,
+    boardCssH / 2,
+    Math.max(boardCssW, boardCssH),
+    nextTheme.accent,
+    nextTheme.secondary,
+    Math.PI / 4
+  );
   juice.spawnPopup(
     boardCssW / 2,
     boardCssH * 0.46,
     `WAVE ${waveIndex + 1} CLEAR!`,
     nextTheme.secondary,
-    1.2,
-    `+5.0s · ${nextTheme.bpm} BPM`
+    1.22,
+    `+5.0s · ${nextTheme.bpm} BPM`,
+    nextTheme.accent
   );
   updateHud();
 }
@@ -514,7 +705,6 @@ function drawBoard(): void {
   const theme = getPixelWaveTheme(waveIndex);
   ctx.clearRect(0, 0, boardCssW, boardCssH);
 
-  // Board cabinet backing
   ctx.fillStyle = theme.panelBg;
   ctx.fillRect(0, 0, boardCssW, boardCssH);
 
@@ -524,22 +714,30 @@ function drawBoard(): void {
 
   const liveBeat =
     phase === 'playing' && audio.isReady
-      ? clock.getBeat(audio.currentTime)
+      ? clock.getBeat(getHeardAudioTime())
       : (performance.now() / 1000) * (theme.bpm / 60);
-  const beatPulse = Math.pow(1 - (liveBeat - Math.floor(liveBeat)), 3);
+  const beatFrac = liveBeat - Math.floor(liveBeat);
+  const beatPulse = Math.pow(1 - beatFrac, 3);
 
-  // Beat visualizer strip on Beat Heart element
+  // Beat Strip Visual Convergence (two dots converging onto center ⚡ every beat!)
+  const convergeDist = (1 - Math.abs(beatFrac - 0.5) * 2) * 30;
+  beatDotL.style.left = `${8 + convergeDist}px`;
+  beatDotR.style.right = `${8 + convergeDist}px`;
+  beatDotC.style.transform = `scale(${(1 + beatPulse * 0.35).toFixed(2)})`;
   beatHeartEl.style.transform = `scale(${(1 + beatPulse * 0.25).toFixed(2)})`;
+
   const onBeatNow =
     phase === 'playing' && audio.isReady
-      ? Math.abs(clock.getNearestBeatDeltaMs(audio.currentTime, 1)) <= ON_BEAT_WINDOW_MS
+      ? Math.abs(clock.getNearestBeatDeltaMs(getHeardAudioTime(), 1)) <= ON_BEAT_WINDOW_MS
       : false;
   beatWindowBadgeEl.classList.toggle('on-beat', onBeatNow);
   beatWindowBadgeEl.textContent = onBeatNow
-    ? t('⚡ ON-BEAT TIMING!', '⚡ ON-BEAT NOW!')
-    : t('리듬에 맞춰 터트리세요 (+1.2초)', 'POP ON THE BEAT (+1.2s)');
+    ? t('⚡ 지금 터트리면 RHYTHM 10!', '⚡ POP NOW · RHYTHM 10!')
+    : t('리듬에 맞춰 합 10! (+1.2초)', 'POP ON BEAT (+1.2s)');
 
-  // Precompute active rectangle highlight set if dragging
+  canvas.classList.toggle('on-beat-ready', onBeatNow && onBeatSurge <= 0.05);
+  canvas.classList.toggle('rhythm-surge', onBeatSurge > 0.05);
+
   const dragEval =
     isPointerDown && didDragAcrossCells && dragStartCell && dragCurrentCell
       ? evaluateRectSelection(
@@ -571,7 +769,6 @@ function drawBoard(): void {
       const x = offsetX + c * cellSize + pad;
       const y = offsetY + r * cellSize + pad;
 
-      // Empty slot pixel dot
       if (tile.value <= 0) {
         ctx.fillStyle = 'rgba(255,255,255,0.04)';
         ctx.fillRect(x, y, tileW, tileW);
@@ -585,19 +782,15 @@ function drawBoard(): void {
 
       const bounceY = (isSelected ? -3 : 0) - beatPulse * ((r + c) % 2 === 0 ? 1.8 : 0.8);
 
-      // Pixel shadow
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
       ctx.fillRect(x + 2, y + 4 + bounceY, tileW, tileW);
 
-      // Tile body
       ctx.fillStyle = tile.isBomb ? '#1e1b4b' : pal.fill;
       ctx.fillRect(x, y + bounceY, tileW, tileW);
 
-      // Crisp pixel inner top highlight
       ctx.fillStyle = 'rgba(255,255,255,0.28)';
       ctx.fillRect(x + 2, y + 2 + bounceY, tileW - 4, 4);
 
-      // Border highlight
       ctx.strokeStyle = isSelected
         ? dragEval?.valid
           ? '#4ade80'
@@ -610,7 +803,6 @@ function drawBoard(): void {
       ctx.lineWidth = isSelected || isHinted ? 3 : 2;
       ctx.strokeRect(x + 1, y + 1 + bounceY, tileW - 2, tileW - 2);
 
-      // Digit or Bomb Badge
       ctx.fillStyle = tile.isBomb ? '#fde047' : pal.text;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -622,6 +814,67 @@ function drawBoard(): void {
         ctx.fillText('💣', x + tileW - 9, y + 9 + bounceY);
       }
     }
+  }
+
+  // Draw PopTileGhosts (tiles expand & flash bright white as they shatter!)
+  for (let i = 0; i < popGhosts.length; i++) {
+    const g = popGhosts[i];
+    const prog = 1 - g.life / g.maxLife;
+    const alpha = Math.max(0, 1 - prog);
+    const scale = 1 + prog * 0.48;
+    const cx = offsetX + g.col * cellSize + cellSize / 2;
+    const cy = offsetY + g.row * cellSize + cellSize / 2;
+    const size = tileW * scale;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = prog < 0.35 ? '#ffffff' : g.color;
+    ctx.fillRect(cx - size / 2, cy - size / 2, size, size);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(cx - size / 2, cy - size / 2, size, size);
+    ctx.restore();
+  }
+
+  // Draw Implode/Expand Neon Clear Frames
+  for (let i = 0; i < implodeBoxes.length; i++) {
+    const b = implodeBoxes[i];
+    const prog = 1 - b.life / b.maxLife;
+    const alpha = Math.max(0, 1 - prog);
+    const padOut = prog * 14;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = b.color;
+    ctx.lineWidth = 4 * alpha + 1;
+    ctx.strokeRect(b.x - padOut, b.y - padOut, b.w + padOut * 2, b.h + padOut * 2);
+    ctx.restore();
+  }
+
+  // ON-BEAT Signature Electric Prism Frame Surge + Side Equalizer Bars
+  if (onBeatSurge > 0.02) {
+    ctx.save();
+    ctx.globalAlpha = onBeatSurge * 0.9;
+    ctx.strokeStyle = '#00f5d4';
+    ctx.lineWidth = 6 * onBeatSurge + 2;
+    ctx.strokeRect(3, 3, boardCssW - 6, boardCssH - 6);
+    ctx.strokeStyle = '#ff2e93';
+    ctx.lineWidth = 3 * onBeatSurge + 1;
+    ctx.strokeRect(8, 8, boardCssW - 16, boardCssH - 16);
+
+    // Side Equalizer Spectrum Bars along left & right edges!
+    const barCount = 8;
+    const barGap = boardCssH / barCount;
+    for (let i = 0; i < barCount; i++) {
+      const wave = 0.45 + 0.55 * Math.abs(Math.sin(i * 1.1 + performance.now() * 0.018));
+      const barLen = (14 + wave * 24) * onBeatSurge;
+      const by = i * barGap + barGap * 0.2;
+      const bh = barGap * 0.6;
+      ctx.fillStyle = i % 2 === 0 ? '#00f5d4' : '#fde047';
+      ctx.fillRect(0, by, barLen, bh);
+      ctx.fillStyle = i % 2 === 0 ? '#ff2e93' : '#00f5d4';
+      ctx.fillRect(boardCssW - barLen, by, barLen, bh);
+    }
+    ctx.restore();
   }
 
   // Draw drag marquee rectangle + live sum pill
@@ -643,7 +896,6 @@ function drawBoard(): void {
     ctx.lineWidth = 3;
     ctx.strokeRect(rx, ry, rw, rh);
 
-    // Floating sum badge
     const badgeX = Math.min(boardCssW - 44, Math.max(44, rx + rw / 2));
     const badgeY = Math.max(18, ry - 12);
     ctx.fillStyle = dragEval.valid ? '#22c55e' : dragEval.sum > 10 ? '#e11d48' : '#0f172a';
@@ -674,13 +926,27 @@ function stepGame(): void {
   if (hintTimer > 0) {
     hintTimer = Math.max(0, hintTimer - simDt);
   }
+  if (onBeatSurge > 0) {
+    onBeatSurge = Math.max(0, onBeatSurge - rawDt * 1.65);
+  }
+  if (timerBoostTimer > 0) {
+    timerBoostTimer = Math.max(0, timerBoostTimer - rawDt);
+  }
+
+  for (let i = popGhosts.length - 1; i >= 0; i--) {
+    popGhosts[i].life -= simDt;
+    if (popGhosts[i].life <= 0) popGhosts.splice(i, 1);
+  }
+  for (let i = implodeBoxes.length - 1; i >= 0; i--) {
+    implodeBoxes[i].life -= simDt;
+    if (implodeBoxes[i].life <= 0) implodeBoxes.splice(i, 1);
+  }
 
   if (phase === 'playing') {
     scheduleChiptuneLoop();
 
     if (feverTimeLeft > 0) {
       feverTimeLeft = Math.max(0, feverTimeLeft - rawDt);
-      // Freeze timer during first half of fever rush for massive excitement
       if (feverTimeLeft < 3.5) {
         timeLeft = Math.max(0, timeLeft - rawDt);
       }

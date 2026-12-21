@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VIRAL GAME STUDIO · Arcade Hub</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #050816;
+        --card: rgba(13, 18, 38, 0.92);
+        --cyan: #00f5d4;
+        --pink: #ff2e93;
+        --gold: #fde047;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background:
+          radial-gradient(circle at 18% 12%, rgba(0, 245, 212, 0.16), transparent 40%),
+          radial-gradient(circle at 82% 20%, rgba(255, 46, 147, 0.18), transparent 42%),
+          var(--bg);
+        color: #f8fafc;
+        font-family: 'Pretendard', system-ui, -apple-system, sans-serif;
+        padding: 24px 16px 40px;
+      }
+      .wrap {
+        max-width: 960px;
+        margin: 0 auto;
+      }
+      .nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 28px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 900;
+        letter-spacing: 0.04em;
+        font-size: 16px;
+      }
+      .brand-dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 999px;
+        background: linear-gradient(90deg, var(--cyan), var(--pink));
+        box-shadow: 0 0 14px var(--cyan);
+      }
+      .btn-lang {
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        color: #fff;
+        padding: 7px 14px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+      .hero {
+        margin-bottom: 28px;
+      }
+      .hero-tag {
+        display: inline-block;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: rgba(0, 245, 212, 0.12);
+        color: var(--cyan);
+        font-size: 11px;
+        font-weight: 900;
+        letter-spacing: 0.1em;
+        margin-bottom: 10px;
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: clamp(30px, 5vw, 48px);
+        font-weight: 900;
+        letter-spacing: -0.02em;
+      }
+      .hero p {
+        margin: 0;
+        color: #cbd5e1;
+        font-size: 15px;
+        line-height: 1.6;
+        max-width: 680px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 18px;
+      }
+      .game-card {
+        background: var(--card);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 22px;
+        padding: 22px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 16px;
+        box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+        transition: transform 0.18s ease, border-color 0.18s ease;
+      }
+      .game-card:hover {
+        transform: translateY(-4px);
+      }
+      .card-pulse {
+        border-color: rgba(0, 245, 212, 0.4);
+      }
+      .card-pixel {
+        border-color: rgba(255, 77, 141, 0.45);
+      }
+      .pill-row {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+      }
+      .chip {
+        font-size: 11px;
+        font-weight: 800;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        color: #e2e8f0;
+      }
+      .game-title {
+        margin: 0 0 8px;
+        font-size: 26px;
+        font-weight: 900;
+      }
+      .game-desc {
+        margin: 0;
+        color: #cbd5e1;
+        font-size: 14px;
+        line-height: 1.55;
+      }
+      .stats-bar {
+        background: rgba(255, 255, 255, 0.05);
+        border-radius: 12px;
+        padding: 10px 12px;
+        font-size: 13px;
+        font-weight: 800;
+        color: var(--gold);
+        display: flex;
+        justify-content: space-between;
+      }
+      .actions {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 8px;
+      }
+      .play-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        text-decoration: none;
+        border-radius: 12px;
+        padding: 13px 16px;
+        font-size: 15px;
+        font-weight: 900;
+        color: #060914;
+      }
+      .play-pulse {
+        background: linear-gradient(90deg, #00f5d4, #38bdf8);
+      }
+      .play-pixel {
+        background: linear-gradient(90deg, #fde047, #ff4d8d);
+      }
+      .copy-btn {
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        background: rgba(255, 255, 255, 0.07);
+        color: #fff;
+        border-radius: 12px;
+        padding: 0 14px;
+        font-size: 13px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+      .engine-strip {
+        margin-top: 24px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 18px;
+        padding: 18px 20px;
+      }
+      .engine-strip h3 {
+        margin: 0 0 8px;
+        font-size: 15px;
+        color: var(--cyan);
+      }
+      .engine-strip p {
+        margin: 0;
+        font-size: 13px;
+        color: #cbd5e1;
+        line-height: 1.55;
+      }
+      #toast {
+        position: fixed;
+        bottom: 24px;
+        left: 50%;
+        transform: translate(-50%, 16px);
+        opacity: 0;
+        background: #0f172a;
+        border: 1px solid var(--cyan);
+        color: #fff;
+        padding: 10px 18px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 800;
+        pointer-events: none;
+        transition: all 0.2s ease;
+      }
+      #toast.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <nav class="nav">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span>VIRAL GAME STUDIO</span>
+        </div>
+        <button id="btn-lang" class="btn-lang" type="button">EN</button>
+      </nav>
+
+      <header class="hero">
+        <div class="hero-tag" data-ko="HTML5 · ZERO-INSTALL ARCADE FACTORY" data-en="HTML5 · ZERO-INSTALL ARCADE FACTORY"></div>
+        <h1 data-ko="탭 한 번으로 터지는 바이럴 웹 게임 아케이드" data-en="Instant Viral Web Games Built to Scale"></h1>
+        <p
+          data-ko="설치 없이 링크 공유만으로 바로 경쟁하는 초고속 HTML5 아케이드 스튜디오. 100% 프로시저럴 사운드, 화면 타격감 엔진, 1080x1350 결과 카드 공유, 도전장 URL, 보상형 부스트 수익화 모듈이 기본 탑재되어 있습니다."
+          data-en="Zero-install HTML5 arcade factory powered by procedural Web Audio, tactile hitstop/shake juice, 1080x1350 share cards, rival challenge links, and pluggable AdSense / Poki / CrazyGames monetization."
+        ></p>
+      </header>
+
+      <section class="grid">
+        <article class="game-card card-pulse">
+          <div>
+            <div class="pill-row">
+              <span class="chip">GAME #01</span>
+              <span class="chip">TECHNO RHYTHM</span>
+              <span class="chip">124 - 172 BPM</span>
+            </div>
+            <h2 class="game-title">⚡ PULSE HERO</h2>
+            <p
+              class="game-desc"
+              data-ko="테크노 킥과 애시드 신스 비트에 맞춰 타겟을 베어내는 리듬 액션! 스테이지마다 BPM이 빨라지고 5가지 사이버-애시드 비주얼 월드로 전환됩니다."
+              data-en="Slash cyber drones on the techno beat! Every 32-beat drop cranks up BPM and warps into a fresh visual rave world with hitstop and chromatic flashes."
+            ></p>
+          </div>
+          <div>
+            <div class="stats-bar" id="stats-pulse"></div>
+            <div class="actions" style="margin-top: 12px">
+              <a href="./pulse-hero/" class="play-btn play-pulse" data-ko="▶ 지금 플레이" data-en="▶ PLAY NOW">▶ 지금 플레이</a>
+              <button id="copy-pulse" class="copy-btn" type="button" data-ko="링크 복사" data-en="Copy URL">링크 복사</button>
+            </div>
+          </div>
+        </article>
+
+        <article class="game-card card-pixel">
+          <div>
+            <div class="pill-row">
+              <span class="chip">GAME #02</span>
+              <span class="chip">CHIPTUNE PUZZLE</span>
+              <span class="chip">60s TIME ATTACK</span>
+            </div>
+            <h2 class="game-title">👾 PIXEL BEAT 10</h2>
+            <p
+              class="game-desc"
+              data-ko="드래그로 네모를 묶거나 숫자를 탭해 합을 10으로 만드는 60초 픽셀 두뇌 퍼즐! 비트 타이밍에 맞춰 터트리면 +1.2초 & 1.5배 보너스, 3칸 이상 조합 시 3x3 픽셀 폭탄 생성!"
+              data-en="60-second chiptune brain puzzle! Drag rectangles or tap chains to make SUM = 10. Pop ON-BEAT for +1.2s & 1.5x score, and clear 3+ tiles to spawn 3x3 Pixel Bombs!"
+            ></p>
+          </div>
+          <div>
+            <div class="stats-bar" id="stats-pixel"></div>
+            <div class="actions" style="margin-top: 12px">
+              <a href="./pixel-beat-10/" class="play-btn play-pixel" data-ko="▶ 지금 플레이" data-en="▶ PLAY NOW">▶ 지금 플레이</a>
+              <button id="copy-pixel" class="copy-btn" type="button" data-ko="링크 복사" data-en="Copy URL">링크 복사</button>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="engine-strip">
+        <h3 data-ko="공통 바이럴 · 수익화 엔진 (src/core/)" data-en="Shared Viral & Monetization Engine (src/core/)"></h3>
+        <p
+          data-ko="두 게임 모두 src/core/의 가변 BPM 비트 클락, 타격감·히트스톱 엔진, ?c= 도전장 URL 인코더, PNG 공유 카드 생성기, AdSense / Poki / CrazyGames 보상형 광고 어댑터를 공유합니다. 다음 3호·4호 게임도 1-2일 만에 찍어낼 수 있습니다."
+          data-en="Both games share src/core/ (variable-BPM beat clock, screen juice, ?c= rival URL encoder, PNG share card generator, and AdSense/Poki/CrazyGames rewarded ad adapter) so Game #3+ ships in 1-2 days."
+        ></p>
+      </section>
+
+      <div id="hub-ad-slot" style="margin-top: 16px"></div>
+    </div>
+
+    <div id="toast"></div>
+    <script type="module" src="./src/portal/main.ts"></script>
+  </body>
+</html>

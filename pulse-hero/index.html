@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>PULSE HERO · Techno Rhythm Slasher</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #050817;
+        --cyan: #00f5d4;
+        --pink: #ff2e93;
+        --gold: #facc15;
+      }
+      * {
+        box-sizing: border-box;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--bg);
+        color: #f8fafc;
+        font-family: 'Pretendard', system-ui, -apple-system, sans-serif;
+        touch-action: manipulation;
+      }
+      #game-canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      .hud-top {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        padding: max(12px, env(safe-area-inset-top)) 14px 8px;
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        pointer-events: none;
+        z-index: 10;
+      }
+      .hud-group {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        pointer-events: auto;
+      }
+      .hud-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .pill {
+        background: rgba(8, 12, 28, 0.78);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        backdrop-filter: blur(8px);
+        border-radius: 999px;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+      }
+      .btn-mini {
+        background: rgba(12, 18, 38, 0.85);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        color: #fff;
+        border-radius: 10px;
+        padding: 6px 10px;
+        font-size: 12px;
+        font-weight: 800;
+        cursor: pointer;
+        text-decoration: none;
+      }
+      .score-box {
+        text-align: center;
+        pointer-events: none;
+      }
+      .score-val {
+        font-size: clamp(26px, 5vw, 38px);
+        font-weight: 900;
+        letter-spacing: -0.02em;
+        text-shadow: 0 0 18px rgba(0, 245, 212, 0.45);
+      }
+      .combo-line {
+        font-size: 14px;
+        font-weight: 800;
+        color: #cbd5e1;
+      }
+      .fever-track {
+        width: min(210px, 44vw);
+        height: 8px;
+        margin: 5px auto 0;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.14);
+        overflow: hidden;
+      }
+      #fever-fill {
+        width: 0%;
+        height: 100%;
+        transition: width 0.08s linear;
+      }
+      #rival-box {
+        width: min(210px, 46vw);
+        margin: 6px auto 0;
+        font-size: 11px;
+        font-weight: 800;
+        color: var(--gold);
+      }
+      .rival-track {
+        width: 100%;
+        height: 5px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.14);
+        margin-top: 3px;
+        overflow: hidden;
+      }
+      #rival-fill {
+        width: 0%;
+        height: 100%;
+        background: var(--gold);
+      }
+      #drop-banner {
+        position: fixed;
+        top: 108px;
+        left: 50%;
+        transform: translate(-50%, -18px) scale(0.92);
+        opacity: 0;
+        pointer-events: none;
+        background: rgba(8, 12, 28, 0.9);
+        border: 2px solid var(--cyan);
+        border-radius: 16px;
+        padding: 10px 22px;
+        text-align: center;
+        z-index: 12;
+        transition: opacity 0.25s ease, transform 0.25s ease;
+      }
+      #drop-banner.active {
+        opacity: 1;
+        transform: translate(-50%, 0) scale(1);
+      }
+      #drop-sub {
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        color: #94a3b8;
+      }
+      #drop-title {
+        font-size: 20px;
+        font-weight: 900;
+        color: #fff;
+      }
+      .overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        background: rgba(5, 8, 22, 0.84);
+        backdrop-filter: blur(10px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 18px;
+      }
+      .overlay[hidden] {
+        display: none;
+      }
+      .card {
+        width: min(100%, 440px);
+        background: rgba(13, 18, 38, 0.94);
+        border: 1px solid rgba(0, 245, 212, 0.35);
+        border-radius: 24px;
+        padding: 26px 22px;
+        text-align: center;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
+      }
+      .tag {
+        display: inline-block;
+        padding: 4px 12px;
+        border-radius: 999px;
+        background: rgba(0, 245, 212, 0.14);
+        color: var(--cyan);
+        font-size: 11px;
+        font-weight: 900;
+        letter-spacing: 0.1em;
+        margin-bottom: 10px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 36px;
+        font-weight: 900;
+        letter-spacing: -0.02em;
+        background: linear-gradient(90deg, #00f5d4, #ff2e93);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      .desc {
+        margin: 0 0 16px;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #cbd5e1;
+      }
+      .rival-banner {
+        background: rgba(250, 204, 21, 0.14);
+        border: 1px solid rgba(250, 204, 21, 0.55);
+        color: var(--gold);
+        border-radius: 12px;
+        padding: 9px 12px;
+        font-size: 13px;
+        font-weight: 800;
+        margin-bottom: 12px;
+      }
+      .btn-primary {
+        width: 100%;
+        border: none;
+        border-radius: 14px;
+        padding: 15px 18px;
+        font-size: 16px;
+        font-weight: 900;
+        cursor: pointer;
+        color: #060914;
+        background: linear-gradient(90deg, #00f5d4, #38bdf8);
+        box-shadow: 0 10px 26px rgba(0, 245, 212, 0.35);
+      }
+      .btn-secondary {
+        width: 100%;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        background: rgba(255, 255, 255, 0.08);
+        color: #fff;
+        border-radius: 12px;
+        padding: 12px 14px;
+        font-size: 14px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+      .btn-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        margin-top: 12px;
+      }
+      .btn-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .stats-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin: 14px 0;
+      }
+      .stat-pill {
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 12px;
+        padding: 10px;
+      }
+      .stat-pill span {
+        display: block;
+        font-size: 11px;
+        color: #94a3b8;
+        font-weight: 700;
+      }
+      .stat-pill strong {
+        font-size: 18px;
+        color: #fff;
+      }
+      .rank-hero {
+        display: inline-block;
+        padding: 6px 18px;
+        border-radius: 12px;
+        background: linear-gradient(90deg, #00f5d4, #ff2e93);
+        color: #060914;
+        font-size: 24px;
+        font-weight: 900;
+        margin-bottom: 6px;
+      }
+      .new-best {
+        color: var(--gold);
+        font-size: 13px;
+        font-weight: 900;
+        margin-bottom: 6px;
+      }
+      .cal-row {
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid rgba(255, 255, 255, 0.12);
+        font-size: 12px;
+        color: #cbd5e1;
+      }
+      .cal-row input {
+        width: 100%;
+        margin-top: 6px;
+      }
+      #toast {
+        position: fixed;
+        bottom: 24px;
+        left: 50%;
+        transform: translate(-50%, 16px);
+        opacity: 0;
+        background: #0f172a;
+        border: 1px solid var(--cyan);
+        color: #fff;
+        padding: 10px 18px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 800;
+        z-index: 99;
+        pointer-events: none;
+        transition: all 0.2s ease;
+      }
+      #toast.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game-canvas"></canvas>
+
+    <header class="hud-top">
+      <div class="hud-group">
+        <div class="hud-row">
+          <a href="../" class="btn-mini" data-ko="← 아케이드" data-en="← HUB">← 아케이드</a>
+          <button id="btn-pause" class="btn-mini" type="button">⏸</button>
+          <button id="btn-mute" class="btn-mini" type="button">🔊</button>
+          <button id="btn-lang" class="btn-mini" type="button">EN</button>
+        </div>
+        <div class="hud-row">
+          <div id="hud-stage" class="pill">STAGE 01</div>
+          <div id="hud-bpm" class="pill">124 BPM</div>
+        </div>
+      </div>
+
+      <div class="score-box">
+        <div id="hud-score" class="score-val">0</div>
+        <div class="combo-line">
+          <span id="hud-combo">0</span> COMBO · <strong id="hud-mult">x1</strong>
+        </div>
+        <div class="fever-track"><div id="fever-fill"></div></div>
+        <div id="rival-box" hidden>
+          <span id="rival-label"></span>
+          <div class="rival-track"><div id="rival-fill"></div></div>
+        </div>
+      </div>
+
+      <div class="hud-group" style="align-items: flex-end">
+        <div id="hud-shields" class="pill" style="font-size: 14px">◆◆◆◆◆</div>
+      </div>
+    </header>
+
+    <div id="drop-banner">
+      <div id="drop-sub">STAGE 01 · 124 BPM</div>
+      <div id="drop-title">SEOUL UNDERGROUND</div>
+    </div>
+
+    <!-- Title Overlay -->
+    <section id="title-overlay" class="overlay">
+      <div class="card">
+        <div class="tag">TECHNO RHYTHM ACTION</div>
+        <h1>PULSE HERO</h1>
+        <p
+          class="desc"
+          data-ko="테크노 비트에 맞춰 다가오는 타겟을 베어내세요! 스테이지가 오를수록 BPM과 테마 월드가 진화합니다. (화면 터치 또는 SPACE / F / J)"
+          data-en="Slash targets to the techno drop! Every stage cranks up BPM and warps the visual realm. (Tap screen or SPACE / F / J)"
+        ></p>
+        <div id="title-rival" class="rival-banner" hidden></div>
+        <div id="title-best" style="font-size: 13px; font-weight: 800; color: #94a3b8; margin-bottom: 14px"></div>
+        <button id="btn-start" class="btn-primary" type="button" data-ko="⚡ 레이브 시작 (TAP / SPACE)" data-en="⚡ DROP IN (TAP / SPACE)"></button>
+        <div id="title-ad-slot"></div>
+      </div>
+    </section>
+
+    <!-- Pause & Audio Offset Overlay -->
+    <section id="pause-overlay" class="overlay" hidden>
+      <div class="card">
+        <div class="tag" data-ko="일시 정지 & 싱크 조절" data-en="PAUSED & AUDIO SYNC"></div>
+        <div class="btn-stack">
+          <button id="btn-resume" class="btn-primary" type="button" data-ko="▶ 계속 플레이" data-en="▶ RESUME"></button>
+          <button id="btn-restart-pause" class="btn-secondary" type="button" data-ko="↻ 처음부터 다시" data-en="↻ RESTART"></button>
+        </div>
+        <div class="cal-row">
+          <div>
+            <span data-ko="오디오 싱크 보정:" data-en="Audio Offset:"></span>
+            <strong id="offset-value">0ms</strong>
+          </div>
+          <input id="offset-slider" type="range" min="-80" max="120" step="5" value="0" />
+        </div>
+      </div>
+    </section>
+
+    <!-- Rewarded Revive Offer -->
+    <section id="revive-overlay" class="overlay" hidden>
+      <div class="card">
+        <div class="tag">SECOND CHANCE</div>
+        <h2 style="margin: 0 0 8px" data-ko="실드가 모두 깨졌습니다!" data-en="SHIELDS DEPLETED!"></h2>
+        <p
+          class="desc"
+          data-ko="한 판에 한 번, 부스트를 활성화해 실드 3개를 복구하고 콤보 레이스를 이어갈 수 있습니다."
+          data-en="Once per run, activate a boost to restore 3 shields and keep your BPM streak alive."
+        ></p>
+        <div class="btn-stack">
+          <button id="btn-revive" class="btn-primary" type="button" data-ko="⚡ 무료 부스트로 실드 3개 부활" data-en="⚡ WATCH AD · RESTORE 3 SHIELDS"></button>
+          <button id="btn-skip-revive" class="btn-secondary" type="button" data-ko="결과 확인하기" data-en="VIEW FINAL SCORE"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Result Overlay -->
+    <section id="result-overlay" class="overlay" hidden>
+      <div class="card">
+        <div class="tag">STAGE CLEAR SUMMARY</div>
+        <div id="res-new-best" class="new-best" hidden data-ko="🎉 NEW HIGH SCORE!" data-en="🎉 NEW HIGH SCORE!"></div>
+        <div id="res-rank" class="rank-hero">A</div>
+        <div id="res-score" style="font-size: 42px; font-weight: 900; margin-top: 4px">0</div>
+        <div id="res-stats" class="stats-grid"></div>
+        <div class="btn-stack">
+          <div class="btn-row">
+            <button id="btn-share-card" class="btn-secondary" type="button" data-ko="📸 기록 카드 공유" data-en="📸 SHARE CARD"></button>
+            <button id="btn-copy-link" class="btn-secondary" type="button" data-ko="🔗 도전장 링크" data-en="🔗 CHALLENGE URL"></button>
+          </div>
+          <button id="btn-retry" class="btn-primary" type="button" data-ko="🔥 한 판 더! (SPACE)" data-en="🔥 PLAY AGAIN (SPACE)"></button>
+        </div>
+        <div id="result-ad-slot"></div>
+      </div>
+    </section>
+
+    <div id="toast"></div>
+
+    <script type="module" src="../src/games/pulse-hero/game.ts"></script>
+  </body>
+</html>

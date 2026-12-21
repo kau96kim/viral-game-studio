@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>PIXEL BEAT 10 · Rhythm Brain Puzzle</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --accent: #ff4d8d;
+        --gold: #fde047;
+      }
+      * {
+        box-sizing: border-box;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #1b1332;
+        color: #fff;
+        font-family: 'Pretendard', system-ui, -apple-system, sans-serif;
+        touch-action: manipulation;
+      }
+      .shell {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        padding: max(10px, env(safe-area-inset-top)) 10px max(12px, env(safe-area-inset-bottom));
+        gap: 6px;
+      }
+      .top-bar {
+        width: min(100%, 490px);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+      .btn-mini {
+        background: rgba(15, 12, 34, 0.85);
+        border: 2px solid rgba(255, 255, 255, 0.22);
+        color: #fff;
+        border-radius: 8px;
+        padding: 5px 9px;
+        font-size: 12px;
+        font-weight: 800;
+        cursor: pointer;
+        text-decoration: none;
+      }
+      .hud-strip {
+        width: min(100%, 490px);
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        background: rgba(10, 8, 24, 0.78);
+        border: 2px solid rgba(255, 255, 255, 0.16);
+        border-radius: 12px;
+        padding: 8px 12px;
+        gap: 8px;
+      }
+      .hud-label {
+        font-size: 10px;
+        font-weight: 800;
+        color: #cbd5e1;
+        letter-spacing: 0.08em;
+      }
+      .hud-num {
+        font-family: 'Courier New', monospace;
+        font-size: 22px;
+        font-weight: 900;
+      }
+      .timer-pill {
+        background: rgba(255, 255, 255, 0.08);
+        border: 2px solid rgba(255, 255, 255, 0.22);
+        border-radius: 10px;
+        padding: 4px 12px;
+        text-align: center;
+      }
+      .beat-bar {
+        width: min(100%, 490px);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: rgba(10, 8, 24, 0.75);
+        border: 2px solid rgba(255, 255, 255, 0.14);
+        border-radius: 10px;
+        padding: 5px 10px;
+      }
+      #beat-heart {
+        font-size: 18px;
+        transition: transform 0.05s linear;
+      }
+      #beat-window-badge {
+        font-size: 12px;
+        font-weight: 900;
+        color: #cbd5e1;
+        flex: 1;
+      }
+      #beat-window-badge.on-beat {
+        color: #4ade80;
+        text-shadow: 0 0 10px rgba(74, 222, 128, 0.65);
+      }
+      .fever-mini {
+        width: 84px;
+        height: 8px;
+        background: rgba(255, 255, 255, 0.15);
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      #fever-fill {
+        width: 0%;
+        height: 100%;
+      }
+      #rival-box {
+        width: min(100%, 490px);
+        font-size: 11px;
+        font-weight: 800;
+        color: var(--gold);
+      }
+      .rival-track {
+        width: 100%;
+        height: 4px;
+        background: rgba(255, 255, 255, 0.14);
+        border-radius: 99px;
+        overflow: hidden;
+        margin-top: 2px;
+      }
+      #rival-fill {
+        width: 0%;
+        height: 100%;
+        background: var(--gold);
+      }
+      .board-wrap {
+        flex: 1;
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 0;
+      }
+      #board-canvas {
+        border: 4px solid rgba(255, 255, 255, 0.25);
+        border-radius: 10px;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+        touch-action: none;
+      }
+      .tray-bar {
+        width: min(100%, 490px);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        background: rgba(10, 8, 24, 0.84);
+        border: 2px solid rgba(255, 255, 255, 0.16);
+        border-radius: 10px;
+        padding: 7px 10px;
+        min-height: 42px;
+      }
+      #tap-tray {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        flex-wrap: wrap;
+        font-size: 12px;
+        font-weight: 800;
+      }
+      .tray-chip {
+        background: #ff4d8d;
+        color: #fff;
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-family: 'Courier New', monospace;
+        font-weight: 900;
+      }
+      .tray-eq {
+        color: var(--gold);
+        font-family: 'Courier New', monospace;
+        font-weight: 900;
+        margin-left: 4px;
+      }
+      .overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        background: rgba(14, 10, 30, 0.88);
+        backdrop-filter: blur(8px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 18px;
+      }
+      .overlay[hidden] {
+        display: none;
+      }
+      .card {
+        width: min(100%, 430px);
+        background: #171230;
+        border: 3px solid #ff4d8d;
+        border-radius: 18px;
+        padding: 24px 20px;
+        text-align: center;
+        box-shadow: 0 22px 60px rgba(0, 0, 0, 0.7);
+      }
+      .tag {
+        display: inline-block;
+        padding: 4px 12px;
+        border-radius: 6px;
+        background: rgba(255, 77, 141, 0.18);
+        color: #ff85b3;
+        font-size: 11px;
+        font-weight: 900;
+        letter-spacing: 0.08em;
+        margin-bottom: 8px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-family: 'Courier New', monospace;
+        font-size: 32px;
+        font-weight: 900;
+        color: #fde047;
+        text-shadow: 3px 3px 0 #ff4d8d;
+      }
+      .desc {
+        margin: 0 0 14px;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #e2e8f0;
+      }
+      .rival-banner {
+        background: rgba(250, 204, 21, 0.14);
+        border: 1px solid rgba(250, 204, 21, 0.55);
+        color: var(--gold);
+        border-radius: 10px;
+        padding: 8px 10px;
+        font-size: 13px;
+        font-weight: 800;
+        margin-bottom: 12px;
+      }
+      .btn-primary {
+        width: 100%;
+        border: none;
+        border-radius: 12px;
+        padding: 14px 16px;
+        font-size: 16px;
+        font-weight: 900;
+        cursor: pointer;
+        color: #1a0b1e;
+        background: linear-gradient(90deg, #fde047, #ff4d8d);
+        box-shadow: 0 8px 22px rgba(255, 77, 141, 0.35);
+      }
+      .btn-secondary {
+        width: 100%;
+        border: 2px solid rgba(255, 255, 255, 0.22);
+        background: rgba(255, 255, 255, 0.08);
+        color: #fff;
+        border-radius: 10px;
+        padding: 11px 12px;
+        font-size: 14px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+      .btn-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        margin-top: 12px;
+      }
+      .btn-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .stats-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin: 12px 0;
+      }
+      .stat-pill {
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 10px;
+        padding: 9px;
+      }
+      .stat-pill span {
+        display: block;
+        font-size: 11px;
+        color: #cbd5e1;
+      }
+      .stat-pill strong {
+        font-size: 16px;
+      }
+      .rank-hero {
+        display: inline-block;
+        padding: 6px 16px;
+        border-radius: 8px;
+        background: #fde047;
+        color: #170a28;
+        font-family: 'Courier New', monospace;
+        font-size: 22px;
+        font-weight: 900;
+      }
+      .new-best {
+        color: var(--gold);
+        font-size: 13px;
+        font-weight: 900;
+        margin-bottom: 6px;
+      }
+      #toast {
+        position: fixed;
+        bottom: 24px;
+        left: 50%;
+        transform: translate(-50%, 16px);
+        opacity: 0;
+        background: #0f172a;
+        border: 2px solid var(--gold);
+        color: #fff;
+        padding: 10px 18px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 800;
+        z-index: 99;
+        pointer-events: none;
+        transition: all 0.2s ease;
+      }
+      #toast.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <div class="top-bar">
+        <div style="display: flex; gap: 6px">
+          <a href="../" class="btn-mini" data-ko="← 아케이드" data-en="← HUB">← 아케이드</a>
+          <button id="btn-mute" class="btn-mini" type="button">🔊</button>
+          <button id="btn-lang" class="btn-mini" type="button">EN</button>
+        </div>
+        <div id="hud-wave" class="btn-mini">WAVE 1 · 126 BPM</div>
+        <button id="btn-hint" class="btn-mini" type="button" data-ko="💡 힌트" data-en="💡 HINT">💡 힌트</button>
+      </div>
+
+      <div class="hud-strip">
+        <div>
+          <div class="hud-label">SCORE</div>
+          <div id="hud-score" class="hud-num">0</div>
+        </div>
+        <div class="timer-pill">
+          <div class="hud-label">TIME</div>
+          <div id="hud-timer" class="hud-num">60.0s</div>
+        </div>
+        <div style="text-align: right">
+          <div class="hud-label">STREAK</div>
+          <div id="hud-combo" class="hud-num" style="font-size: 18px; color: #fde047">0 COMBO</div>
+        </div>
+      </div>
+
+      <div class="beat-bar">
+        <div id="beat-heart">👾</div>
+        <div id="beat-window-badge"></div>
+        <div class="fever-mini"><div id="fever-fill"></div></div>
+      </div>
+
+      <div id="rival-box" hidden>
+        <span id="rival-label"></span>
+        <div class="rival-track"><div id="rival-fill"></div></div>
+      </div>
+
+      <div class="board-wrap">
+        <canvas id="board-canvas"></canvas>
+      </div>
+
+      <div class="tray-bar">
+        <div id="tap-tray"></div>
+        <button id="btn-clear-tray" class="btn-mini" type="button" data-ko="초기화" data-en="RESET">초기화</button>
+      </div>
+    </main>
+
+    <!-- Title Overlay -->
+    <section id="title-overlay" class="overlay">
+      <div class="card">
+        <div class="tag">RHYTHM BRAIN TIME-ATTACK</div>
+        <h1>PIXEL BEAT 10</h1>
+        <p
+          class="desc"
+          data-ko="드래그로 네모를 묶거나 숫자를 탭해 합이 10이 되게 터트리세요! 리듬 비트에 맞춰 터트리면 +1.2초 & 1.5배 점수, 3칸 이상 조합 시 폭탄 타일 생성!"
+          data-en="Drag boxes or tap digits to make SUM = 10! Pop ON-BEAT for +1.2s & 1.5x score, and clear 3+ tiles at once to spawn a 3x3 Pixel Bomb!"
+        ></p>
+        <div id="title-rival" class="rival-banner" hidden></div>
+        <div id="title-best" style="font-size: 13px; font-weight: 800; color: #cbd5e1; margin-bottom: 14px"></div>
+        <button id="btn-start" class="btn-primary" type="button" data-ko="👾 60초 챌린지 시작!" data-en="👾 START 60s CHALLENGE!"></button>
+        <div id="title-ad-slot"></div>
+      </div>
+    </section>
+
+    <!-- Rewarded +12s Offer -->
+    <section id="revive-overlay" class="overlay" hidden>
+      <div class="card">
+        <div class="tag">OVERTIME BOOST</div>
+        <h2 style="margin: 0 0 8px" data-ko="시간 종료! 아깝다!" data-en="TIME UP! SO CLOSE!"></h2>
+        <p
+          class="desc"
+          data-ko="한 판에 한 번, 부스트를 사용해 +12초를 추가하고 지금 콤보 그대로 기록을 경신할 수 있습니다."
+          data-en="Once per run, claim a +12s time boost and keep your current combo streak rolling!"
+        ></p>
+        <div class="btn-stack">
+          <button id="btn-revive" class="btn-primary" type="button" data-ko="⏱ 무료 부스트로 +12초 연장" data-en="⏱ WATCH AD · +12s TIME BOOST"></button>
+          <button id="btn-skip-revive" class="btn-secondary" type="button" data-ko="결과 확인하기" data-en="VIEW FINAL SCORE"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Result Overlay -->
+    <section id="result-overlay" class="overlay" hidden>
+      <div class="card">
+        <div class="tag">TIME ATTACK COMPLETE</div>
+        <div id="res-new-best" class="new-best" hidden data-ko="🎉 NEW HIGH SCORE!" data-en="🎉 NEW HIGH SCORE!"></div>
+        <div id="res-rank" class="rank-hero">COMBO PRO</div>
+        <div id="res-score" style="font-size: 40px; font-weight: 900; margin-top: 6px; font-family: 'Courier New', monospace">0</div>
+        <div id="res-stats" class="stats-grid"></div>
+        <div class="btn-stack">
+          <div class="btn-row">
+            <button id="btn-share-card" class="btn-secondary" type="button" data-ko="📸 기록 카드 공유" data-en="📸 SHARE CARD"></button>
+            <button id="btn-copy-link" class="btn-secondary" type="button" data-ko="🔗 도전장 링크" data-en="🔗 CHALLENGE URL"></button>
+          </div>
+          <button id="btn-retry" class="btn-primary" type="button" data-ko="🔥 한 판 더!" data-en="🔥 PLAY AGAIN!"></button>
+        </div>
+        <div id="result-ad-slot"></div>
+      </div>
+    </section>
+
+    <div id="toast"></div>
+
+    <script type="module" src="../src/games/pixel-beat-10/game.ts"></script>
+  </body>
+</html>

@@ -10,15 +10,22 @@ export type PsySubgenre =
   | 'forest'
   | 'darkpsy'
   | 'hitech';
+export type ClubSynthStyle =
+  | 'maup_stab'
+  | 'boris_minimal'
+  | 'fred_euphoria'
+  | 'acid_warehouse'
+  | 'psy_hybrid';
 
 export interface JamStrikeOptions {
   midiNote: number;
   chordRoot: number;
-  kind: 'drone' | 'twin' | 'heavy';
+  kind: 'drone' | 'twin' | 'heavy' | 'drop';
   absDeltaMs: number;
   combo: number;
   fever: boolean;
   subgenre?: PsySubgenre;
+  synthStyle?: ClubSynthStyle;
   pan?: number;
 }
 
@@ -40,7 +47,14 @@ function makeSoftSaturationCurve(drive = 1.45): Float32Array {
 export class StudioAudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private kickBus: GainNode | null = null;
+  private sidechainBus: GainNode | null = null;
+  private backingFilter: BiquadFilterNode | null = null;
+  private fxInput: GainNode | null = null;
+  private delayL: DelayNode | null = null;
+  private delayR: DelayNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private lastLeadFreq = 220;
   private muted = false;
 
   constructor(initialMuted = false) {
@@ -60,17 +74,38 @@ export class StudioAudioEngine {
       saturator.oversample = '2x';
 
       const comp = this.ctx.createDynamicsCompressor();
-      comp.threshold.value = -13;
-      comp.knee.value = 16;
+      comp.threshold.value = -12;
+      comp.knee.value = 14;
       comp.ratio.value = 4.5;
       comp.attack.value = 0.002;
-      comp.release.value = 0.14;
+      comp.release.value = 0.13;
 
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.88;
+      this.master.gain.value = this.muted ? 0 : 0.9;
       this.master.connect(saturator);
       saturator.connect(comp);
       comp.connect(this.ctx.destination);
+
+      // Unducked kick/impact bus -> master
+      this.kickBus = this.ctx.createGain();
+      this.kickBus.gain.value = 1.0;
+      this.kickBus.connect(this.master);
+
+      // Sidechain-pumped club bus -> master
+      this.sidechainBus = this.ctx.createGain();
+      this.sidechainBus.gain.value = 1.0;
+      this.sidechainBus.connect(this.master);
+
+      // DJ booth build-up HPF -> sidechainBus
+      this.backingFilter = this.ctx.createBiquadFilter();
+      this.backingFilter.type = 'highpass';
+      this.backingFilter.frequency.value = 20;
+      this.backingFilter.Q.value = 0.7;
+      this.backingFilter.connect(this.sidechainBus);
+
+      // Spatial FX Bus (Warehouse Convolver + Stereo Ping-Pong Delay) -> sidechainBus
+      this.fxInput = this.ctx.createGain();
+      this.fxInput.gain.value = 1.0;
 
       const sampleRate = this.ctx.sampleRate;
       const buf = this.ctx.createBuffer(1, sampleRate, sampleRate);
@@ -79,6 +114,50 @@ export class StudioAudioEngine {
         data[i] = Math.random() * 2 - 1;
       }
       this.noiseBuffer = buf;
+
+      // Dark warehouse plate impulse (0.75s 2ch low-passed velvet decay)
+      const irLen = Math.floor(sampleRate * 0.75);
+      const irBuf = this.ctx.createBuffer(2, irLen, sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const chData = irBuf.getChannelData(ch);
+        let lpState = 0;
+        for (let i = 0; i < irLen; i++) {
+          const env = Math.pow(1 - i / irLen, 2.3);
+          const white = Math.random() * 2 - 1;
+          lpState += (white - lpState) * 0.22;
+          chData[i] = lpState * env;
+        }
+      }
+      const convolver = this.ctx.createConvolver();
+      convolver.buffer = irBuf;
+      const reverbWet = this.ctx.createGain();
+      reverbWet.gain.value = 0.22;
+      this.fxInput.connect(convolver);
+      convolver.connect(reverbWet);
+      reverbWet.connect(this.sidechainBus);
+
+      // Stereo dotted-8th ping-pong delay
+      this.delayL = this.ctx.createDelay(1.0);
+      this.delayR = this.ctx.createDelay(1.0);
+      this.delayL.delayTime.value = 0.357;
+      this.delayR.delayTime.value = 0.357;
+
+      const fbFilter = this.ctx.createBiquadFilter();
+      fbFilter.type = 'lowpass';
+      fbFilter.frequency.value = 2000;
+      const fbGain = this.ctx.createGain();
+      fbGain.gain.value = 0.32;
+      const delayWet = this.ctx.createGain();
+      delayWet.gain.value = 0.28;
+
+      this.fxInput.connect(this.delayL);
+      this.delayL.connect(this.delayR);
+      this.delayR.connect(fbFilter);
+      fbFilter.connect(fbGain);
+      fbGain.connect(this.delayL);
+      this.connectPanned(this.ctx, this.delayL, delayWet, -0.72);
+      this.connectPanned(this.ctx, this.delayR, delayWet, 0.72);
+      delayWet.connect(this.sidechainBus);
     }
 
     if (this.ctx.state === 'suspended') {
@@ -121,6 +200,51 @@ export class StudioAudioEngine {
     return { ctx: this.ctx, out: this.master };
   }
 
+  private getClubDest(): {
+    ctx: AudioContext;
+    kick: GainNode;
+    sidechain: GainNode;
+    backing: BiquadFilterNode;
+    fx: GainNode;
+  } | null {
+    if (!this.ctx || !this.kickBus || !this.sidechainBus || !this.backingFilter || !this.fxInput) {
+      return null;
+    }
+    return {
+      ctx: this.ctx,
+      kick: this.kickBus,
+      sidechain: this.sidechainBus,
+      backing: this.backingFilter,
+      fx: this.fxInput
+    };
+  }
+
+  private getBackingDest(): { ctx: AudioContext; out: AudioNode } | null {
+    if (!this.ctx || !this.master) return null;
+    return { ctx: this.ctx, out: this.backingFilter ?? this.master };
+  }
+
+  triggerSidechain(time: number, beatDurSec: number): void {
+    if (!this.sidechainBus || !this.ctx) return;
+    const rel = Math.min(0.24, Math.max(0.08, beatDurSec * 0.52));
+    this.sidechainBus.gain.setValueAtTime(1.0, time);
+    this.sidechainBus.gain.linearRampToValueAtTime(0.2, time + 0.004);
+    this.sidechainBus.gain.linearRampToValueAtTime(1.0, time + rel);
+  }
+
+  setBuildHighpass(freqHz: number, time?: number): void {
+    if (!this.backingFilter || !this.ctx) return;
+    const t0 = time ?? this.ctx.currentTime;
+    this.backingFilter.frequency.setTargetAtTime(Math.max(20, freqHz), t0, 0.02);
+  }
+
+  setDelayTempo(bpm: number): void {
+    if (!this.delayL || !this.delayR || !this.ctx) return;
+    const dSec = Math.min(0.42, Math.max(0.12, (60 / Math.max(60, bpm)) * 0.75));
+    this.delayL.delayTime.setTargetAtTime(dSec, this.ctx.currentTime, 0.05);
+    this.delayR.delayTime.setTargetAtTime(dSec, this.ctx.currentTime, 0.05);
+  }
+
   playKick(time: number, punch = 1): void {
     const dest = this.getDest();
     if (!dest) return;
@@ -157,7 +281,7 @@ export class StudioAudioEngine {
   }
 
   playHat(time: number, open = false, level = 0.24): void {
-    const dest = this.getDest();
+    const dest = this.getBackingDest();
     if (!dest || !this.noiseBuffer) return;
     const { ctx, out } = dest;
 
@@ -182,7 +306,7 @@ export class StudioAudioEngine {
   }
 
   playClap(time: number, level = 0.34): void {
-    const dest = this.getDest();
+    const dest = this.getBackingDest();
     if (!dest || !this.noiseBuffer) return;
     const { ctx, out } = dest;
 
@@ -271,7 +395,7 @@ export class StudioAudioEngine {
     accent = false,
     durSec = 0.14
   ): void {
-    const dest = this.getDest();
+    const dest = this.getBackingDest();
     if (!dest) return;
     const { ctx, out } = dest;
 
@@ -308,7 +432,7 @@ export class StudioAudioEngine {
     cutoffHz = 2400,
     accent = false
   ): void {
-    const dest = this.getDest();
+    const dest = this.getBackingDest();
     if (!dest) return;
     const { ctx, out } = dest;
 
@@ -457,7 +581,7 @@ export class StudioAudioEngine {
   private connectPanned(
     ctx: AudioContext,
     node: AudioNode,
-    out: GainNode,
+    out: AudioNode,
     pan = 0
   ): void {
     const clamped = Math.max(-0.9, Math.min(0.9, pan));
@@ -472,12 +596,271 @@ export class StudioAudioEngine {
   }
 
   /**
+   * Tight, chest-hitting modern tech-house / club kick triggering sidechain pump.
+   */
+  playClubKick(time: number, beatDurSec: number, punch = 1): void {
+    const club = this.getClubDest();
+    if (!club) return;
+    const { ctx, kick } = club;
+
+    this.triggerSidechain(time, beatDurSec);
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(190 * punch, time);
+    osc.frequency.exponentialRampToValueAtTime(47, time + 0.048);
+    osc.frequency.exponentialRampToValueAtTime(36, time + 0.19);
+
+    gain.gain.setValueAtTime(0.001, time);
+    gain.gain.linearRampToValueAtTime(0.94 * punch, time + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + 0.21);
+
+    osc.connect(gain);
+    gain.connect(kick);
+    osc.start(time);
+    osc.stop(time + 0.22);
+
+    const click = ctx.createOscillator();
+    const clickG = ctx.createGain();
+    click.type = 'triangle';
+    click.frequency.setValueAtTime(1450, time);
+    click.frequency.exponentialRampToValueAtTime(160, time + 0.015);
+    clickG.gain.setValueAtTime(0.36 * punch, time);
+    clickG.gain.exponentialRampToValueAtTime(0.001, time + 0.018);
+    click.connect(clickG);
+    clickG.connect(kick);
+    click.start(time);
+    click.stop(time + 0.02);
+  }
+
+  /**
+   * Crisp Boris Brejcha / Mau P sci-fi woodblock & rimshot ghost percussion.
+   */
+  playRimPerc(time: number, freqHz = 580, pan = 0, level = 0.14): void {
+    const club = this.getClubDest();
+    if (!club) return;
+    const { ctx, backing } = club;
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freqHz * 1.45, time);
+    osc.frequency.exponentialRampToValueAtTime(freqHz, time + 0.012);
+
+    g.gain.setValueAtTime(0.001, time);
+    g.gain.linearRampToValueAtTime(level, time + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.001, time + 0.036);
+
+    osc.connect(g);
+    this.connectPanned(ctx, g, backing, pan);
+    osc.start(time);
+    osc.stop(time + 0.042);
+  }
+
+  /**
+   * Mau P gritty mono-legato pitch-gliding saw + FM-sub bassline.
+   */
+  playMauPBass(
+    time: number,
+    midiNote: number,
+    prevMidi: number,
+    durSec: number,
+    cutoffHz = 1350,
+    accent = false
+  ): void {
+    const club = this.getClubDest();
+    if (!club) return;
+    const { ctx, backing } = club;
+    const safeDur = Math.max(0.06, Math.min(0.24, durSec));
+    const targetHz = midiToFreq(midiNote);
+    const startHz = midiToFreq(prevMidi);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.setValueAtTime(accent ? 7.5 : 4.5, time);
+    filter.frequency.setValueAtTime(cutoffHz * (accent ? 1.8 : 1.3), time);
+    filter.frequency.exponentialRampToValueAtTime(160, time + safeDur);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, time);
+    g.gain.linearRampToValueAtTime(accent ? 0.3 : 0.23, time + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.001, time + safeDur);
+
+    filter.connect(g);
+    g.connect(backing);
+
+    const saw = ctx.createOscillator();
+    saw.type = 'sawtooth';
+    saw.frequency.setValueAtTime(startHz, time);
+    saw.frequency.exponentialRampToValueAtTime(targetHz, time + 0.026);
+    saw.connect(filter);
+    saw.start(time);
+    saw.stop(time + safeDur + 0.015);
+
+    const sub = ctx.createOscillator();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(startHz * 0.5, time);
+    sub.frequency.exponentialRampToValueAtTime(targetHz * 0.5, time + 0.026);
+    sub.connect(filter);
+    sub.start(time);
+    sub.stop(time + safeDur + 0.015);
+  }
+
+  /**
+   * Boris Brejcha rubbery high-tech minimal sub + snappy FM mid-growl ("bwom").
+   */
+  playBorisBass(
+    time: number,
+    midiNote: number,
+    durSec: number,
+    cutoffHz = 1600,
+    accent = false
+  ): void {
+    const club = this.getClubDest();
+    if (!club) return;
+    const { ctx, backing } = club;
+    const safeDur = Math.max(0.055, Math.min(0.2, durSec));
+    const freq = midiToFreq(midiNote);
+
+    const sub = ctx.createOscillator();
+    const subG = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(freq, time);
+    subG.gain.setValueAtTime(0.001, time);
+    subG.gain.linearRampToValueAtTime(0.28, time + 0.004);
+    subG.gain.exponentialRampToValueAtTime(0.001, time + safeDur);
+    sub.connect(subG);
+    subG.connect(backing);
+    sub.start(time);
+    sub.stop(time + safeDur + 0.01);
+
+    const carrier = ctx.createOscillator();
+    carrier.type = 'sawtooth';
+    carrier.frequency.setValueAtTime(freq * 2, time);
+    const mod = ctx.createOscillator();
+    mod.type = 'sine';
+    mod.frequency.setValueAtTime(freq * 4, time);
+    const modG = ctx.createGain();
+    modG.gain.setValueAtTime(accent ? 360 : 210, time);
+    modG.gain.exponentialRampToValueAtTime(20, time + safeDur);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.setValueAtTime(accent ? 8 : 5, time);
+    lp.frequency.setValueAtTime(cutoffHz, time);
+    lp.frequency.exponentialRampToValueAtTime(125, time + Math.min(0.06, safeDur * 0.9));
+
+    const mg = ctx.createGain();
+    mg.gain.setValueAtTime(0.001, time);
+    mg.gain.linearRampToValueAtTime(accent ? 0.22 : 0.16, time + 0.003);
+    mg.gain.exponentialRampToValueAtTime(0.001, time + safeDur);
+
+    mod.connect(modG);
+    modG.connect(carrier.frequency);
+    carrier.connect(lp);
+    lp.connect(mg);
+    mg.connect(backing);
+    mod.start(time);
+    carrier.start(time);
+    mod.stop(time + safeDur + 0.01);
+    carrier.stop(time + safeDur + 0.01);
+  }
+
+  /**
+   * Fred again.. heavy UK sub-knock + gritty lo-fi band-passed rumble layer.
+   */
+  playFredRumbleBass(time: number, midiNote: number, durSec: number, cutoffHz = 1200): void {
+    const club = this.getClubDest();
+    if (!club) return;
+    const { ctx, backing } = club;
+    const safeDur = Math.max(0.07, Math.min(0.28, durSec));
+    const freq = midiToFreq(midiNote);
+
+    const sub = ctx.createOscillator();
+    const subG = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(145, time);
+    sub.frequency.exponentialRampToValueAtTime(freq, time + 0.045);
+    subG.gain.setValueAtTime(0.001, time);
+    subG.gain.linearRampToValueAtTime(0.32, time + 0.004);
+    subG.gain.exponentialRampToValueAtTime(0.001, time + safeDur);
+    sub.connect(subG);
+    subG.connect(backing);
+    sub.start(time);
+    sub.stop(time + safeDur + 0.015);
+
+    const grit = ctx.createOscillator();
+    grit.type = 'sawtooth';
+    grit.frequency.setValueAtTime(freq * 2, time);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(cutoffHz * 0.55, time);
+    bp.Q.value = 2.4;
+    const gg = ctx.createGain();
+    gg.gain.setValueAtTime(0.001, time);
+    gg.gain.linearRampToValueAtTime(0.14, time + 0.006);
+    gg.gain.exponentialRampToValueAtTime(0.001, time + safeDur);
+    grit.connect(bp);
+    bp.connect(gg);
+    gg.connect(backing);
+    grit.start(time);
+    grit.stop(time + safeDur + 0.015);
+  }
+
+  /**
+   * Reverse-suck filtered vacuum riser during Pre-Drop Beat 31 right before Beat 0 Drop.
+   */
+  playPreDropVacuumCue(time: number, beatDurSec: number): void {
+    const club = this.getClubDest();
+    if (!club || !this.noiseBuffer) return;
+    const { ctx, kick, sidechain, fx } = club;
+    const dur = Math.max(0.18, beatDurSec * 0.72);
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 4.2;
+    bp.frequency.setValueAtTime(240, time);
+    bp.frequency.exponentialRampToValueAtTime(3600, time + dur);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.01, time);
+    g.gain.exponentialRampToValueAtTime(0.28, time + dur * 0.92);
+    g.gain.linearRampToValueAtTime(0.001, time + dur);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(sidechain);
+    g.connect(fx);
+    src.start(time);
+    src.stop(time + dur + 0.01);
+
+    const thud = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(95, time);
+    thud.frequency.exponentialRampToValueAtTime(36, time + 0.14);
+    tg.gain.setValueAtTime(0.32, time);
+    tg.gain.exponentialRampToValueAtTime(0.001, time + 0.16);
+    thud.connect(tg);
+    tg.connect(kick);
+    thud.start(time);
+    thud.stop(time + 0.17);
+  }
+
+  /**
    * Tight laser-focused Psytrance kick (stays razor clean at 150-208 BPM).
    */
-  playPsyKick(time: number, punch = 1): void {
-    const dest = this.getDest();
+  playPsyKick(time: number, punch = 1, beatDurSec = 0.4): void {
+    const dest = this.getClubDest();
     if (!dest) return;
-    const { ctx, out } = dest;
+    const { ctx, kick } = dest;
+
+    this.triggerSidechain(time, beatDurSec);
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -491,7 +874,7 @@ export class StudioAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, time + 0.175);
 
     osc.connect(gain);
-    gain.connect(out);
+    gain.connect(kick);
     osc.start(time);
     osc.stop(time + 0.185);
 
@@ -503,7 +886,7 @@ export class StudioAudioEngine {
     clickG.gain.setValueAtTime(0.35 * punch, time);
     clickG.gain.exponentialRampToValueAtTime(0.001, time + 0.016);
     click.connect(clickG);
-    clickG.connect(out);
+    clickG.connect(kick);
     click.start(time);
     click.stop(time + 0.02);
   }
@@ -518,7 +901,7 @@ export class StudioAudioEngine {
     cutoffHz = 1700,
     accent = false
   ): void {
-    const dest = this.getDest();
+    const dest = this.getBackingDest();
     if (!dest) return;
     const { ctx, out } = dest;
     const safeDur = Math.max(0.045, Math.min(0.16, durSec));
@@ -633,129 +1016,230 @@ export class StudioAudioEngine {
   }
 
   /**
-   * Musician's keysounded rave/psy jam hit: plays immediately in-key with club weight,
-   * stereo panning, subgenre-morphed lead voice, and crystalline 0ms harmonic bloom.
+   * Club-grade artist drop strike: Mau P stabs, Boris minimal plucks, Fred again.. formant chords,
+   * routed through kick-pumped sidechain + warehouse reverb & stereo ping-pong delay.
    */
-  playJamStrike(opts: JamStrikeOptions): void {
-    const dest = this.getDest();
-    if (!dest) return;
-    const { ctx, out } = dest;
+  playClubDropStrike(opts: JamStrikeOptions): void {
+    const club = this.getClubDest();
+    if (!club) return;
+    const { ctx, kick, sidechain, fx } = club;
     const t0 = ctx.currentTime;
     const pan = opts.pan ?? 0;
-    const subgenre = opts.subgenre ?? 'techno';
+    const style = opts.synthStyle ?? 'maup_stab';
 
     const precision01 = Math.max(0, Math.min(1, 1 - opts.absDeltaMs / 130));
-    const flowBoost = Math.min(1, opts.combo / 24) * 550 + (opts.fever ? 650 : 0);
+    const flowBoost = Math.min(1, opts.combo / 24) * 520 + (opts.fever ? 620 : 0);
 
-    // 1) Tactile club punch transient (135Hz -> 48Hz) + crisp snap
-    const punchOsc = ctx.createOscillator();
-    const punchG = ctx.createGain();
-    punchOsc.type = 'triangle';
-    punchOsc.frequency.setValueAtTime(135 + precision01 * 35, t0);
-    punchOsc.frequency.exponentialRampToValueAtTime(48, t0 + 0.055);
-    punchG.gain.setValueAtTime(0.001, t0);
-    punchG.gain.linearRampToValueAtTime(0.32 + precision01 * 0.1, t0 + 0.003);
-    punchG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.075);
-    punchOsc.connect(punchG);
-    punchG.connect(out);
-    punchOsc.start(t0);
-    punchOsc.stop(t0 + 0.08);
-    this.playHat(t0, false, 0.16 + precision01 * 0.08);
+    // 1) Physical 0ms soundsystem sub-knock + crisp rim/clap snap (unducked into kickBus)
+    const knock = ctx.createOscillator();
+    const knockG = ctx.createGain();
+    knock.type = 'sine';
+    knock.frequency.setValueAtTime(128 + precision01 * 28, t0);
+    knock.frequency.exponentialRampToValueAtTime(42, t0 + 0.052);
+    knockG.gain.setValueAtTime(0.001, t0);
+    knockG.gain.linearRampToValueAtTime(0.38 + precision01 * 0.1, t0 + 0.003);
+    knockG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.075);
+    knock.connect(knockG);
+    knockG.connect(kick);
+    knock.start(t0);
+    knock.stop(t0 + 0.082);
+    this.playRimPerc(t0, 620 + precision01 * 180, pan * 0.4, 0.13);
 
-    // 2) Subgenre-morphed in-key instrument voice with stereo panning
     const leadMidi = opts.midiNote + (opts.fever ? 12 : 0);
-    if (opts.kind === 'heavy') {
-      this.playRaveStab(t0, opts.chordRoot, 0.28, 0.19);
-      this.playRaveLead(t0, leadMidi, 0.28, 3400 + flowBoost * 0.5, true);
-      if (subgenre === 'forest' || subgenre === 'darkpsy' || subgenre === 'hitech') {
-        this.playPsyFMLead(t0, leadMidi, 0.22, 3200, 2.5, 580, pan, 0.16);
-        this.playPsyZap(t0, true, pan, 0.14);
+    const leadFreq = midiToFreq(leadMidi);
+    const prevFreq = Math.max(80, Math.min(1600, this.lastLeadFreq));
+    this.lastLeadFreq = leadFreq;
+
+    const routeVoice = (node: AudioNode, fxSendAmount: number): void => {
+      this.connectPanned(ctx, node, sidechain, pan);
+      if (fxSendAmount > 0.01) {
+        const sendG = ctx.createGain();
+        sendG.gain.value = fxSendAmount;
+        this.connectPanned(ctx, node, sendG, pan * 0.8);
+        sendG.connect(fx);
       }
-      this.playChipBass(t0, opts.chordRoot - 12, 0.24, 0.22);
-      this.playCrash(t0, 0.22);
-    } else if (opts.kind === 'twin' || subgenre === 'acid') {
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.Q.setValueAtTime(subgenre === 'acid' ? 13 : 11, t0);
-      filter.frequency.setValueAtTime(3600 + flowBoost, t0);
-      filter.frequency.exponentialRampToValueAtTime(620, t0 + 0.18);
+    };
+
+    // 2) Massive Beat-1 Club Drop or Heavy Zero-Sync Explosion
+    if (opts.kind === 'drop' || (opts.kind === 'heavy' && opts.absDeltaMs <= 18)) {
+      const subBoom = ctx.createOscillator();
+      const sbG = ctx.createGain();
+      subBoom.type = 'sine';
+      subBoom.frequency.setValueAtTime(110, t0);
+      subBoom.frequency.exponentialRampToValueAtTime(38, t0 + 0.14);
+      sbG.gain.setValueAtTime(0.001, t0);
+      sbG.gain.linearRampToValueAtTime(0.45, t0 + 0.004);
+      sbG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.32);
+      subBoom.connect(sbG);
+      sbG.connect(kick);
+      subBoom.start(t0);
+      subBoom.stop(t0 + 0.34);
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 180;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.setValueAtTime(3.2, t0);
+      lp.frequency.setValueAtTime(4200 + flowBoost, t0);
+      lp.frequency.exponentialRampToValueAtTime(750, t0 + 0.3);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.24, t0 + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.32);
+      hp.connect(lp);
+      lp.connect(g);
+      routeVoice(g, 0.55);
+
+      for (const iv of [0, 3, 7, 10, 12]) {
+        const osc = ctx.createOscillator();
+        osc.type = iv === 12 ? 'triangle' : 'sawtooth';
+        osc.frequency.setValueAtTime(midiToFreq(opts.chordRoot + 12 + iv), t0);
+        osc.detune.setValueAtTime((iv - 5) * 3, t0);
+        osc.connect(hp);
+        osc.start(t0);
+        osc.stop(t0 + 0.34);
+      }
+      this.playCrash(t0, 0.3);
+      return;
+    }
+
+    if (style === 'maup_stab') {
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 190;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.setValueAtTime(3.8, t0);
+      lp.frequency.setValueAtTime(2900 + flowBoost + precision01 * 700, t0);
+      lp.frequency.exponentialRampToValueAtTime(640, t0 + 0.19);
 
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.001, t0);
-      g.gain.linearRampToValueAtTime(0.18 + precision01 * 0.04, t0 + 0.005);
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.19);
-      filter.connect(g);
-      this.connectPanned(ctx, g, out, pan);
+      g.gain.linearRampToValueAtTime(0.19 + precision01 * 0.05, t0 + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.2);
+      hp.connect(lp);
+      lp.connect(g);
+      routeVoice(g, 0.36);
 
-      for (const offset of [0, 7]) {
+      const intervals = opts.kind === 'heavy' ? [0, 3, 7, 12] : [0, 3, 7];
+      for (let i = 0; i < intervals.length; i++) {
         const osc = ctx.createOscillator();
         osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(midiToFreq(leadMidi + offset), t0);
-        osc.connect(filter);
+        const f = midiToFreq(leadMidi + intervals[i]);
+        osc.frequency.setValueAtTime(i === 0 ? prevFreq : f, t0);
+        osc.frequency.exponentialRampToValueAtTime(f, t0 + 0.022);
+        osc.detune.setValueAtTime((i - 1) * 11, t0);
+        osc.connect(hp);
         osc.start(t0);
-        osc.stop(t0 + 0.2);
+        osc.stop(t0 + 0.22);
       }
-    } else if (subgenre === 'forest' || subgenre === 'darkpsy' || subgenre === 'hitech') {
-      // Aggressive FM Cyber-Lead + sub punch for late-stage psy intensity
-      this.playPsyFMLead(t0, leadMidi, 0.19, 3200 + flowBoost, 2.5, 520, pan, 0.17);
-      this.playPsyFMLead(t0, leadMidi + 7, 0.15, 2600 + flowBoost, 1.5, 340, pan * 0.5, 0.09);
+      this.playMauPBass(t0, leadMidi - 12, leadMidi - 14, 0.16, 950, true);
+    } else if (style === 'boris_minimal') {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.setValueAtTime(5.5, t0);
+      lp.frequency.setValueAtTime(3400 + flowBoost, t0);
+      lp.frequency.exponentialRampToValueAtTime(520, t0 + 0.22);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.18 + precision01 * 0.04, t0 + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.23);
+      lp.connect(g);
+      routeVoice(g, 0.48);
+
+      for (const det of [-9, 9]) {
+        const osc = ctx.createOscillator();
+        osc.type = det < 0 ? 'sawtooth' : 'triangle';
+        osc.frequency.setValueAtTime(prevFreq, t0);
+        osc.frequency.exponentialRampToValueAtTime(leadFreq, t0 + 0.024);
+        osc.detune.setValueAtTime(det, t0);
+        osc.connect(lp);
+        osc.start(t0);
+        osc.stop(t0 + 0.25);
+      }
+      this.playBorisBass(t0, leadMidi - 12, 0.17, 1500, opts.kind === 'heavy');
+    } else if (style === 'fred_euphoria') {
+      const f1 = ctx.createBiquadFilter();
+      f1.type = 'bandpass';
+      f1.Q.value = 2.6;
+      f1.frequency.setValueAtTime(560, t0);
+      f1.frequency.exponentialRampToValueAtTime(840, t0 + 0.18);
+
+      const f2 = ctx.createBiquadFilter();
+      f2.type = 'bandpass';
+      f2.Q.value = 3.2;
+      f2.frequency.setValueAtTime(1180, t0);
+      f2.frequency.exponentialRampToValueAtTime(1650, t0 + 0.18);
+
+      const mixG = ctx.createGain();
+      mixG.gain.setValueAtTime(0.001, t0);
+      mixG.gain.linearRampToValueAtTime(0.22 + precision01 * 0.05, t0 + 0.008);
+      mixG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.28);
+      f1.connect(mixG);
+      f2.connect(mixG);
+      routeVoice(mixG, 0.44);
+
+      const chordIntervals = opts.kind === 'heavy' ? [0, 3, 7, 10, 14] : [0, 3, 7, 10];
+      for (let i = 0; i < chordIntervals.length; i++) {
+        const osc = ctx.createOscillator();
+        osc.type = i % 2 === 0 ? 'sawtooth' : 'triangle';
+        osc.frequency.setValueAtTime(midiToFreq(leadMidi + chordIntervals[i]), t0);
+        osc.detune.setValueAtTime((i - 2) * 8, t0);
+        osc.connect(f1);
+        osc.connect(f2);
+        osc.start(t0);
+        osc.stop(t0 + 0.3);
+      }
+      this.playFredRumbleBass(t0, opts.chordRoot - 12, 0.19, 1100);
+    } else if (style === 'acid_warehouse') {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.setValueAtTime(13.5, t0);
+      lp.frequency.setValueAtTime(3800 + flowBoost, t0);
+      lp.frequency.exponentialRampToValueAtTime(480, t0 + 0.21);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.2 + precision01 * 0.04, t0 + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.22);
+      lp.connect(g);
+      routeVoice(g, 0.38);
+
+      for (const iv of [0, 7]) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        const f = midiToFreq(leadMidi + iv);
+        osc.frequency.setValueAtTime(iv === 0 ? prevFreq : f, t0);
+        osc.frequency.exponentialRampToValueAtTime(f, t0 + 0.025);
+        osc.connect(lp);
+        osc.start(t0);
+        osc.stop(t0 + 0.24);
+      }
     } else {
-      // Goa / Full-On bright supersaw or Techno supersaw
-      const cutoff =
-        (subgenre === 'goa' || subgenre === 'fullon' ? 2900 : 2300) + flowBoost + precision01 * 900;
-      const dur = 0.24;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.Q.setValueAtTime(subgenre === 'goa' || subgenre === 'fullon' ? 7.2 : 5.2, t0);
-      filter.frequency.setValueAtTime(cutoff * 1.75, t0);
-      filter.frequency.exponentialRampToValueAtTime(Math.max(480, cutoff * 0.42), t0 + dur);
-
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.001, t0);
-      g.gain.linearRampToValueAtTime(0.15 + precision01 * 0.05, t0 + 0.005);
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-      filter.connect(g);
-      this.connectPanned(ctx, g, out, pan);
-
-      const leadFreq = midiToFreq(leadMidi);
-      for (const detune of [-13, 0, 13]) {
-        const osc = ctx.createOscillator();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(leadFreq, t0);
-        osc.detune.setValueAtTime(detune, t0);
-        osc.connect(filter);
-        osc.start(t0);
-        osc.stop(t0 + dur + 0.015);
-      }
-
-      const subOsc = ctx.createOscillator();
-      subOsc.type = 'triangle';
-      subOsc.frequency.setValueAtTime(midiToFreq(leadMidi - 12), t0);
-      subOsc.connect(filter);
-      subOsc.start(t0);
-      subOsc.stop(t0 + dur + 0.015);
-
-      if (subgenre === 'goa' || subgenre === 'fullon') {
-        this.playChipPulse(t0, leadMidi + 12, 0.14, 0.075, 'triangle');
-      }
+      this.playPsyFMLead(t0, leadMidi, 0.18, 3000 + flowBoost, 2.5, 480, pan, 0.16);
+      this.playRaveStab(t0, leadMidi, 0.14, 0.11);
     }
 
-    // 3) Near-0ms crystalline octave + fifth shimmer bloom (<= 18ms)
+    // 3) Near-0ms Crystalline Harmonic Shimmer (<= 18ms)
     if (opts.absDeltaMs <= 18) {
-      for (const shimmerOffset of [12, 19]) {
-        const osc = ctx.createOscillator();
-        const sg = ctx.createGain();
-        osc.type = shimmerOffset === 12 ? 'triangle' : 'sine';
-        osc.frequency.setValueAtTime(midiToFreq(leadMidi + shimmerOffset), t0);
-        sg.gain.setValueAtTime(0.001, t0);
-        sg.gain.linearRampToValueAtTime(0.095, t0 + 0.008);
-        sg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.26);
-        osc.connect(sg);
-        this.connectPanned(ctx, sg, out, pan);
-        osc.start(t0);
-        osc.stop(t0 + 0.27);
-      }
+      const shimmer = ctx.createOscillator();
+      const sg = ctx.createGain();
+      shimmer.type = 'triangle';
+      shimmer.frequency.setValueAtTime(midiToFreq(leadMidi + 12), t0);
+      sg.gain.setValueAtTime(0.001, t0);
+      sg.gain.linearRampToValueAtTime(0.085, t0 + 0.006);
+      sg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.24);
+      shimmer.connect(sg);
+      routeVoice(sg, 0.5);
+      shimmer.start(t0);
+      shimmer.stop(t0 + 0.25);
     }
+  }
+
+  playJamStrike(opts: JamStrikeOptions): void {
+    this.playClubDropStrike(opts);
   }
 
   /**

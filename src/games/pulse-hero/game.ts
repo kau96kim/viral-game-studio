@@ -102,6 +102,7 @@ let nextStep16th = 0;
 let lastScheduledBeatDrop = -1;
 let enemyIdCounter = 1;
 let enemies: ActiveEnemy[] = [];
+let prevBassMidi = 30;
 
 let score = 0;
 let combo = 0;
@@ -115,6 +116,7 @@ let currentStageIndex = 0;
 let maxBpmReached = getStageSpec(0).bpm;
 let feverCharge = 0;
 let feverBeatsLeft = 0;
+let dropEnergy = 0.85;
 let heroSlashAnim = 0;
 let heroSlashDir = 1;
 let heroSlashX = 0;
@@ -191,7 +193,7 @@ function updateLanguageTexts(): void {
           `내 최고 기록: ${stats.bestScore.toLocaleString('en-US')} (${stats.lastRank})`,
           `BEST: ${stats.bestScore.toLocaleString('en-US')} (${stats.lastRank})`
         )
-      : t('첫 콤보 기록을 세워보세요!', 'SET YOUR FIRST PSY RECORD!');
+      : t('첫 클럽 드랍 기록을 세워보세요!', 'SET YOUR FIRST CLUB DROP RECORD!');
 
   if (rivalChallenge) {
     titleRivalBanner.hidden = false;
@@ -270,11 +272,14 @@ async function startNewRun(): Promise<void> {
   const stage0 = getStageSpec(0);
   const startAudioSec = audio.currentTime + 0.08;
   clock.reset(stage0.bpm, startAudioSec);
+  audio.setBuildHighpass(20, audio.currentTime);
+  audio.setDelayTempo(stage0.bpm);
 
   nextStep16th = 0;
   lastScheduledBeatDrop = -1;
   enemies = [];
   enemyIdCounter = 1;
+  prevBassMidi = stage0.bassNotes[0];
 
   score = 0;
   combo = 0;
@@ -288,6 +293,7 @@ async function startNewRun(): Promise<void> {
   maxBpmReached = stage0.bpm;
   feverCharge = 0;
   feverBeatsLeft = 0;
+  dropEnergy = 0.85;
   heroSlashAnim = 0;
   heroSlashX = viewW * 0.5;
   kickPulse = 1;
@@ -317,13 +323,15 @@ function scheduleAudioAndEnemies(): void {
     const stage = getStageSpec(stageIdx);
     const localBeat = wholeBeat % BEATS_PER_STAGE;
     const barChordRoot = stage.chordRoots[Math.floor(localBeat / 8) % 4];
-    const stepDurSec = 15 / clock.getBpm();
+    const beatDurSec = 60 / clock.getBpm();
+    const stepDurSec = beatDurSec * 0.25;
 
     // Stage transition at exact beat boundary (beats 32, 64, 96...)
     if (stepInBeat === 0 && wholeBeat > 0 && localBeat === 0 && wholeBeat !== lastScheduledBeatDrop) {
       lastScheduledBeatDrop = wholeBeat;
       if (stage.bpm !== clock.getBpm()) {
         clock.setBpmAtBeat(stage.bpm, wholeBeat);
+        audio.setDelayTempo(stage.bpm);
         for (let i = 0; i < enemies.length; i++) {
           if (enemies[i].targetBeat > wholeBeat) {
             enemies[i].targetTimeSec = clock.getTimeForBeat(enemies[i].targetBeat);
@@ -332,111 +340,7 @@ function scheduleAudioAndEnemies(): void {
       }
     }
 
-    const isFever = feverBeatsLeft > 0;
-    const isPsyKickMode = stage.bassMode !== 'offbeat';
-
-    // 1) Kick, Clap, Hats, Crash & Alien Zaps
-    if (stepInBeat === 0) {
-      if (localBeat === 0) {
-        audio.playCrash(stepAudioSec, 0.32);
-        audio.playRaveStab(stepAudioSec, barChordRoot + 12, 0.26, 0.17);
-        if (stageIdx >= 2) {
-          audio.playPsyZap(stepAudioSec, true, 0, 0.17);
-        }
-      }
-      if (isPsyKickMode) {
-        audio.playPsyKick(stepAudioSec, isFever ? 1.12 : 1.02);
-      } else {
-        audio.playKick(stepAudioSec, isFever ? 1.12 : 1.02);
-      }
-      if (localBeat % 2 === 1) {
-        audio.playClap(stepAudioSec, 0.3);
-      }
-      if (localBeat === 28) {
-        const riserDur = (60 / clock.getBpm()) * 3.85;
-        audio.playRiserSweep(stepAudioSec, riserDur);
-      }
-    } else if (stepInBeat === 2) {
-      audio.playHat(stepAudioSec, true, 0.22);
-      if (stage.bassMode === 'offbeat' || localBeat % 4 === 2) {
-        audio.playRaveStab(stepAudioSec, barChordRoot + 12, 0.12, isFever ? 0.14 : 0.1);
-      }
-      if (stageIdx >= 2 && localBeat % 8 === 7) {
-        audio.playPsyZap(stepAudioSec, localBeat % 16 === 15, (localBeat % 3 - 1) * 0.55, 0.15);
-      }
-    } else {
-      audio.playHat(stepAudioSec, false, 0.1);
-    }
-
-    // Snare roll during riser (beats 28..31)
-    if (localBeat >= 28 && (localBeat < 30 ? stepInBeat % 2 === 0 : true)) {
-      const intensity = 0.45 + ((localBeat - 28) * 4 + stepInBeat) / 28;
-      audio.playSnareRollHit(stepAudioSec, intensity);
-    }
-
-    // 2) Authentic Subgenre-Driven Bassline (offbeat -> prog_triplet -> K-B-B-B fullon -> goa_octave -> hitech_fm)
-    const bassRoot = barChordRoot - 12;
-    const cutoff = stage.cutoffBase + (isFever ? 520 : 0);
-    if (stage.bassMode === 'offbeat') {
-      if (stepInBeat === 2 || (stepInBeat === 3 && localBeat % 4 === 3)) {
-        audio.playAcidNote(stepAudioSec, bassRoot, cutoff, stepInBeat === 2, 0.11);
-      }
-    } else if (stage.bassMode === 'prog_triplet') {
-      if (stepInBeat === 2 || stepInBeat === 3) {
-        audio.playPsyBass(stepAudioSec, bassRoot, stepDurSec * 0.85, cutoff, stepInBeat === 2);
-      }
-    } else if (stage.bassMode === 'fullon_gallop') {
-      if (stepInBeat !== 0) {
-        audio.playPsyBass(
-          stepAudioSec,
-          bassRoot + (stepInBeat === 3 && localBeat % 4 === 3 ? 12 : 0),
-          stepDurSec * 0.82,
-          cutoff,
-          stepInBeat === 2
-        );
-      }
-    } else if (stage.bassMode === 'goa_octave') {
-      if (stepInBeat !== 0) {
-        const octUp = stepInBeat === 2 ? 12 : 0;
-        audio.playPsyBass(stepAudioSec, bassRoot + octUp, stepDurSec * 0.82, cutoff + 200, stepInBeat === 2);
-      }
-    } else {
-      // hitech_fm: hyper-tight rolling K-B-B-B with octave & fifth jumps
-      if (stepInBeat !== 0) {
-        const jump = stepInBeat === 2 ? 12 : stepInBeat === 3 && localBeat % 2 === 1 ? 7 : 0;
-        audio.playPsyBass(stepAudioSec, bassRoot + jump, stepDurSec * 0.78, cutoff + 380, stepInBeat === 2);
-      }
-    }
-
-    // 3) Trippy Stereo-Panned FM Squelches & Goa Arpeggios
-    const arpMidi = stage.arpNotes[nextStep16th % stage.arpNotes.length];
-    const stereoPan = Math.sin(nextStep16th * 0.85) * 0.65;
-    if (stageIdx >= 2) {
-      if (nextStep16th % 2 === 0 || stageIdx >= 5) {
-        const fmCutoff = cutoff + 650 + Math.sin(nextStep16th * 0.45) * 550;
-        const modDepth = 280 + stageIdx * 28 + (isFever ? 180 : 0);
-        audio.playPsyFMLead(
-          stepAudioSec,
-          arpMidi + (isFever ? 12 : 0),
-          stepDurSec * 0.85,
-          fmCutoff,
-          stage.fmRatio,
-          Math.min(760, modDepth),
-          stereoPan,
-          stageIdx >= 8 ? 0.115 : 0.095
-        );
-      }
-    } else if (nextStep16th % 2 === 0 || stageIdx >= 1) {
-      audio.playRaveLead(
-        stepAudioSec,
-        arpMidi + (isFever ? 12 : 0),
-        0.1,
-        stage.cutoffBase + 550,
-        stepInBeat === 2
-      );
-    }
-
-    // 4) Spawn enemies 4 beats ahead of their target beat
+    // Spawn enemies 4 beats ahead of their target beat (always runs even during Beat 31 vacuum)
     if (stepInBeat === 0) {
       const futureBeat = wholeBeat + LEAD_BEATS;
       const futureStageIdx = Math.floor(futureBeat / BEATS_PER_STAGE);
@@ -460,6 +364,146 @@ function scheduleAudioAndEnemies(): void {
       }
     }
 
+    // PRE-DROP VACUUM ON BEAT 31: cut drums/bass/hats dramatically before Beat 0 Drop!
+    if (localBeat === 31) {
+      if (stepInBeat === 0) {
+        audio.playPreDropVacuumCue(stepAudioSec, beatDurSec);
+      }
+      nextStep16th += 1;
+      continue;
+    }
+
+    // DJ Booth Highpass Filter Sweep during Build-up Bar 3 (beats 24..30) -> SLAM open on Beat 0!
+    if (stepInBeat === 0) {
+      if (localBeat === 0) {
+        audio.setBuildHighpass(20, stepAudioSec);
+      } else if (localBeat >= 24 && localBeat <= 30) {
+        audio.setBuildHighpass(90 + (localBeat - 24) * 140, stepAudioSec);
+      }
+    }
+
+    const isFever = feverBeatsLeft > 0;
+    const isPsyKickMode =
+      stage.bassMode === 'fullon_gallop' ||
+      stage.bassMode === 'goa_octave' ||
+      stage.bassMode === 'hitech_fm';
+
+    // Swung 16th-note groove timing for house/club hi-hats & rimshots
+    const swingSec = stepInBeat === 1 || stepInBeat === 3 ? stage.swingMs / 1000 : 0;
+    const grooveAudioSec = stepAudioSec + swingSec;
+
+    // 1) Club Drums, Claps, Crash & Ghost Rim Percussion
+    if (stepInBeat === 0) {
+      const dropPunch = localBeat === 0 ? 1.2 : isFever ? 1.12 : 1.02;
+      if (localBeat === 0) {
+        audio.playCrash(stepAudioSec, 0.3);
+        audio.playRaveStab(stepAudioSec, barChordRoot + 12, 0.24, 0.16);
+      }
+      if (isPsyKickMode) {
+        audio.playPsyKick(stepAudioSec, dropPunch, beatDurSec);
+      } else {
+        audio.playClubKick(stepAudioSec, beatDurSec, dropPunch);
+      }
+      if (localBeat % 2 === 1) {
+        audio.playClap(stepAudioSec, 0.32);
+      }
+      if (localBeat === 28) {
+        audio.playRiserSweep(stepAudioSec, beatDurSec * 2.85);
+      }
+    } else if (stepInBeat === 2) {
+      audio.playHat(grooveAudioSec, true, 0.22);
+      if (stageIdx >= 3 && localBeat % 8 === 7) {
+        audio.playPsyZap(grooveAudioSec, localBeat % 16 === 15, (localBeat % 3 - 1) * 0.55, 0.13);
+      }
+    } else {
+      audio.playHat(grooveAudioSec, false, 0.1);
+      // Boris / Mau P sci-fi ghost rimshot ear candy in off-beat pockets
+      if (stepInBeat === 3 && localBeat % 2 === 0) {
+        audio.playRimPerc(
+          grooveAudioSec,
+          560 + (localBeat % 4) * 75,
+          localBeat % 4 === 0 ? -0.45 : 0.45,
+          0.11
+        );
+      }
+    }
+
+    // Snare roll during build (beats 26..30)
+    if (localBeat >= 26 && localBeat <= 30 && (localBeat < 29 ? stepInBeat % 2 === 0 : true)) {
+      const intensity = 0.42 + ((localBeat - 26) * 4 + stepInBeat) / 28;
+      audio.playSnareRollHit(stepAudioSec, intensity);
+    }
+
+    // 2) Artist-Referenced Bassline Engine (leaves Beat 0 space for kick + sidechain pump!)
+    const bassMidi = stage.bassNotes[nextStep16th % stage.bassNotes.length];
+    const cutoff = (stage.cutoffBase + (isFever ? 480 : 0)) * (0.65 + dropEnergy * 0.35);
+
+    if (stage.bassMode === 'maup_glide') {
+      if (stepInBeat === 2 || stepInBeat === 3 || (stepInBeat === 1 && localBeat % 4 === 2)) {
+        audio.playMauPBass(
+          grooveAudioSec,
+          bassMidi,
+          prevBassMidi,
+          stepDurSec * 1.15,
+          cutoff,
+          stepInBeat === 2
+        );
+        prevBassMidi = bassMidi;
+      }
+    } else if (stage.bassMode === 'boris_minimal') {
+      if (stepInBeat === 1 || stepInBeat === 2 || stepInBeat === 3) {
+        audio.playBorisBass(
+          stepAudioSec,
+          bassMidi,
+          stepDurSec * 0.85,
+          cutoff,
+          stepInBeat === 2
+        );
+      }
+    } else if (stage.bassMode === 'fred_rumble') {
+      if (stepInBeat === 2 || (stepInBeat === 3 && localBeat % 2 === 1)) {
+        audio.playFredRumbleBass(grooveAudioSec, bassMidi, stepDurSec * 1.3, cutoff);
+      }
+    } else if (stage.bassMode === 'offbeat') {
+      if (stepInBeat === 2 || (stepInBeat === 3 && localBeat % 4 === 3)) {
+        audio.playAcidNote(stepAudioSec, bassMidi, cutoff, stepInBeat === 2, 0.11);
+      }
+    } else if (stage.bassMode === 'fullon_gallop') {
+      if (stepInBeat !== 0) {
+        audio.playPsyBass(stepAudioSec, bassMidi, stepDurSec * 0.82, cutoff, stepInBeat === 2);
+      }
+    } else if (stage.bassMode === 'goa_octave') {
+      if (stepInBeat !== 0) {
+        const octUp = stepInBeat === 2 ? 12 : 0;
+        audio.playPsyBass(stepAudioSec, bassMidi + octUp, stepDurSec * 0.82, cutoff + 180, stepInBeat === 2);
+      }
+    } else {
+      if (stepInBeat !== 0) {
+        const jump = stepInBeat === 2 ? 12 : stepInBeat === 3 && localBeat % 2 === 1 ? 7 : 0;
+        audio.playPsyBass(stepAudioSec, bassMidi + jump, stepDurSec * 0.78, cutoff + 340, stepInBeat === 2);
+      }
+    }
+
+    // 3) Subtle Club Atmosphere / Arp Texture (keeps lead space open for player's Spacebar drop hits!)
+    const arpMidi = stage.arpNotes[nextStep16th % stage.arpNotes.length];
+    const stereoPan = Math.sin(nextStep16th * 0.85) * 0.6;
+    const arpLevel = 0.045 + dropEnergy * 0.04;
+    if (stageIdx >= 4 && nextStep16th % 2 === 0) {
+      audio.playPsyFMLead(
+        stepAudioSec,
+        arpMidi + (isFever ? 12 : 0),
+        stepDurSec * 0.8,
+        cutoff + 480,
+        stage.fmRatio,
+        240 + stageIdx * 20,
+        stereoPan,
+        arpLevel
+      );
+    } else if (stepInBeat === 2 && localBeat % 2 === 0) {
+      // Soft atmospheric stab shimmer keeping harmonic mood alive
+      audio.playRaveStab(grooveAudioSec, barChordRoot + 12, 0.11, 0.055 + dropEnergy * 0.035);
+    }
+
     nextStep16th += 1;
   }
 
@@ -471,7 +515,7 @@ function scheduleAudioAndEnemies(): void {
     const spec = getStageSpec(currentStageIndex);
     maxBpmReached = Math.max(maxBpmReached, spec.bpm);
     triggerStageBanner(spec);
-    juice.addFlash(spec.primary, 0.38, 2.1);
+    juice.addFlash(spec.primary, 0.36, 2.1);
     juice.addShake(14, 280, 0, 1);
     juice.spawnPsyBurst(
       viewW * 0.5,
@@ -538,6 +582,7 @@ function handleSlashInput(): void {
 
   if (bestEnemy && bestAbsMs <= GREAT_MS) {
     bestEnemy.resolved = true;
+    const isDrop = bestEnemy.kind === 'drop';
     const isHeavy = bestEnemy.kind === 'heavy';
     const isZeroSync = bestAbsMs <= ZERO_SYNC_MS;
     const isCritical = !isZeroSync && bestAbsMs <= CRITICAL_MS;
@@ -545,6 +590,7 @@ function handleSlashInput(): void {
 
     combo += 1;
     maxCombo = Math.max(maxCombo, combo);
+    dropEnergy = 1.0;
     laneFlash[bestEnemy.lane] = 1.0;
 
     if (isZeroSync) {
@@ -556,8 +602,8 @@ function handleSlashInput(): void {
       greatCount += 1;
     }
 
-    // Play stereo-panned, subgenre-morphed keysounded strike!
-    audio.playJamStrike({
+    // Play artist-referenced club drop sound (Mau P / Boris Brejcha / Fred again..)
+    audio.playClubDropStrike({
       midiNote: bestEnemy.jamMidi,
       chordRoot: bestEnemy.chordRoot,
       kind: bestEnemy.kind,
@@ -565,6 +611,7 @@ function handleSlashInput(): void {
       combo,
       fever: feverBeatsLeft > 0,
       subgenre: stage.subgenre,
+      synthStyle: stage.synthStyle,
       pan: bestEnemy.lane * 0.55
     });
 
@@ -576,13 +623,12 @@ function handleSlashInput(): void {
     if (feverBeatsLeft <= 0) {
       feverCharge = Math.min(
         100,
-        feverCharge + (isZeroSync ? 13 : isCritical ? 10 : isPerfect ? 8 : 5)
+        feverCharge + (isDrop ? 25 : isZeroSync ? 13 : isCritical ? 10 : isPerfect ? 8 : 5)
       );
       if (feverCharge >= 100) {
         feverCharge = 0;
         feverBeatsLeft = 16;
         audio.playCrash(audio.currentTime, 0.34);
-        audio.playSlashHit('fever');
         juice.addFlash('#facc15', 0.42, 2.4);
         juice.spawnPsyBurst(
           viewW * 0.5,
@@ -598,15 +644,60 @@ function handleSlashInput(): void {
     }
 
     const mult = getMultiplier();
-    const basePts =
-      (isZeroSync ? 450 : isCritical ? 375 : isPerfect ? 300 : 160) * (isHeavy ? 1.5 : 1);
+    const basePts = isDrop
+      ? 1000
+      : (isZeroSync ? 450 : isCritical ? 375 : isPerfect ? 300 : 160) * (isHeavy ? 1.5 : 1);
     score += Math.round(basePts * mult);
 
     const receptorPos = getTargetScreenPos(bestEnemy.lane, 1);
     const msText = formatMsText(bestSignedMs);
     const dirLabel = bestSignedMs < 0 ? 'EARLY' : 'LATE';
 
-    if (isZeroSync) {
+    if (isDrop) {
+      // Monumental Beat-1 CLUB DROP!
+      const tierColor = '#fde047';
+      recentTimings.push({ signedMs: bestSignedMs, color: tierColor, age: 0 });
+      lastPrecisionHit = {
+        msText,
+        tierText: '💥 CLUB DROP!!',
+        color: tierColor,
+        glow: stage.primary,
+        popAnim: 1
+      };
+
+      juice.addHitstop(48);
+      juice.addShake(20, 280, 0, 1);
+      juice.addChromatic(1.6);
+      juice.addFlash('#ffffff', 0.42, 3.8);
+      juice.spawnPsyBurst(
+        receptorPos.x,
+        receptorPos.y,
+        8,
+        Math.max(viewW, viewH) * 0.72,
+        '#fde047',
+        stage.primary,
+        clock.getBeat(getHeardAudioTime())
+      );
+      juice.spawnRing(receptorPos.x, receptorPos.y, 240, '#fde047', 7, 0.46);
+      juice.spawnRing(receptorPos.x, receptorPos.y, 170, stage.primary, 5, 0.36);
+      juice.spawnBurst(receptorPos.x, receptorPos.y, 24, ['#fde047', stage.primary, '#ff2e93', '#ffffff'], {
+        speed: 540,
+        size: 8,
+        shape: 'star',
+        gravity: 160,
+        life: 0.56
+      });
+      juice.spawnPopup(
+        receptorPos.x,
+        receptorPos.y - 38,
+        '💥 CLUB DROP!!',
+        '#fde047',
+        1.45,
+        `${msText} · +${Math.round(basePts * mult)}!`,
+        stage.primary
+      );
+      juice.vibrate([28, 16, 36]);
+    } else if (isZeroSync) {
       const tierColor = '#fde047';
       recentTimings.push({ signedMs: bestSignedMs, color: tierColor, age: 0 });
       lastPrecisionHit = {
@@ -770,6 +861,7 @@ function handleSlashInput(): void {
   if (bestEnemy && bestSignedMs < -GREAT_MS && bestSignedMs >= -EARLY_PENALTY_MS) {
     combo = 0;
     missCount += 1;
+    dropEnergy = Math.max(0.35, dropEnergy - 0.18);
     audio.playSlashHit('early');
     juice.addShake(7, 130, 0, 1);
     juice.spawnPopup(strikeX, strikeY - 26, 'EARLY!', '#fb923c', 0.92, formatMsText(bestSignedMs));
@@ -794,6 +886,7 @@ function handleMissedEnemy(enemy: ActiveEnemy): void {
   enemy.resolved = true;
   combo = 0;
   missCount += 1;
+  dropEnergy = Math.max(0.35, dropEnergy - 0.28);
   shields = Math.max(0, shields - 1);
   audio.playSlashHit('miss');
   juice.addShake(15, 240, 0, 1);
@@ -864,10 +957,12 @@ function drawWorld(simDt: number): void {
       : Math.max(0, clock.getBeat(liveAudioTime));
   const beatPhase = liveBeat - Math.floor(liveBeat);
   const wholeBeat = Math.floor(liveBeat);
+  const localBeatNow = wholeBeat % BEATS_PER_STAGE;
+  const isPreDropVacuum = phase === 'playing' && localBeatNow === 31;
 
   if (phase === 'playing' && wholeBeat !== prevWholeBeatForVisuals) {
     prevWholeBeatForVisuals = wholeBeat;
-    kickPulse = 1;
+    kickPulse = isPreDropVacuum ? 0.25 : 1;
     if (feverBeatsLeft > 0) {
       feverBeatsLeft = Math.max(0, feverBeatsLeft - 1);
       updateHud();
@@ -906,7 +1001,6 @@ function drawWorld(simDt: number): void {
   const hy = viewH * 0.25;
   const strikeY = viewH * 0.72;
 
-  // Kick-synced perspective pump + trance high-combo camera pulse
   const camZoom = 1 + kickPulse * (0.015 + Math.min(0.025, combo * 0.0005));
 
   ctx.save();
@@ -914,10 +1008,16 @@ function drawWorld(simDt: number): void {
   ctx.scale(camZoom, camZoom);
   ctx.translate(-cx, -hy);
 
-  // Psychedelic Stage Backdrop World (8 distinct themes!)
   drawStageBackdrop(stage, cx, hy, beatPhase);
 
-  // Beat-reactive Sun / Reactor Halo at horizon
+  if (isPreDropVacuum) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(4, 6, 16, 0.45)';
+    ctx.fillRect(0, 0, viewW, viewH);
+    ctx.restore();
+  }
+
+  // Beat-reactive Halo at horizon
   const haloR = Math.min(viewW, viewH) * 0.14 * (1 + kickPulse * 0.24);
   const haloGrad = ctx.createRadialGradient(cx, hy, haloR * 0.1, cx, hy, haloR * 1.65);
   haloGrad.addColorStop(0, stage.primary);
@@ -928,7 +1028,7 @@ function drawWorld(simDt: number): void {
   ctx.arc(cx, hy, haloR * 1.65, 0, Math.PI * 2);
   ctx.fill();
 
-  // Perspective 3D Techno/Psy Highway
+  // Perspective 3D Highway
   const bottomHalfW = Math.min(viewW * 0.44, 340);
   const topHalfW = bottomHalfW * 0.14;
   ctx.save();
@@ -941,15 +1041,13 @@ function drawWorld(simDt: number): void {
   ctx.fillStyle = 'rgba(6, 10, 26, 0.76)';
   ctx.fill();
   ctx.lineWidth = 2.5;
-  ctx.strokeStyle = feverBeatsLeft > 0 ? '#facc15' : stage.primary;
+  ctx.strokeStyle = isPreDropVacuum ? '#fde047' : feverBeatsLeft > 0 ? '#facc15' : stage.primary;
   ctx.stroke();
 
-  // Highway Equalizer Wings when combo >= 10 or Fever active
-  if (combo >= 10 || feverBeatsLeft > 0) {
+  if ((combo >= 10 || feverBeatsLeft > 0) && !isPreDropVacuum) {
     drawHighwayEqualizerWings(cx, hy, strikeY, topHalfW, bottomHalfW, stage, beatPhase);
   }
 
-  // Lane guides (-1, 0, 1) aligned to receptor endpoints
   ctx.strokeStyle = 'rgba(255,255,255,0.16)';
   ctx.lineWidth = 1.5;
   for (const lane of [-1, 0, 1] as const) {
@@ -960,7 +1058,6 @@ function drawWorld(simDt: number): void {
     ctx.stroke();
   }
 
-  // Scrolling beat bars down the highway matching 1.12 approach curve
   const startBeatBar = Math.floor(liveBeat);
   for (let b = startBeatBar; b <= startBeatBar + LEAD_BEATS + 1; b++) {
     const progress = 1 - (b - liveBeat) / LEAD_BEATS;
@@ -977,7 +1074,24 @@ function drawWorld(simDt: number): void {
   }
   ctx.restore();
 
-  // 3 Dedicated Glowing Circular Lane Receptors at strikeY
+  // Pre-Drop Vacuum cue!
+  if (isPreDropVacuum) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 22px system-ui, -apple-system, sans-serif';
+    ctx.shadowColor = '#fde047';
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = '#fde047';
+    ctx.fillText(
+      t('⚡ DROP 대기! BEAT 1에 맞춰 치세요!', '⚡ WAIT FOR THE CLUB DROP!'),
+      cx,
+      viewH * 0.44
+    );
+    ctx.restore();
+  }
+
+  // 3 Dedicated Circular Lane Receptors at strikeY
   const receptorColor = feverBeatsLeft > 0 ? '#facc15' : stage.primary;
   for (const lane of [-1, 0, 1] as const) {
     const rPos = getTargetScreenPos(lane, 1);
@@ -1024,7 +1138,6 @@ function drawWorld(simDt: number): void {
       const posA = getTargetScreenPos(a.lane, Math.max(0.02, progA));
       const posB = getTargetScreenPos(b.lane, Math.max(0.02, progB));
 
-      // Outer neon plasma ribbon
       ctx.strokeStyle = stage.secondary;
       ctx.globalAlpha = 0.65;
       ctx.lineWidth = 11;
@@ -1033,7 +1146,6 @@ function drawWorld(simDt: number): void {
       ctx.lineTo(posB.x, posB.y);
       ctx.stroke();
 
-      // White inner electric core
       ctx.strokeStyle = '#ffffff';
       ctx.globalAlpha = 0.9;
       ctx.lineWidth = 3;
@@ -1052,21 +1164,34 @@ function drawWorld(simDt: number): void {
     if (progress < -0.05 || progress > 1.35) continue;
 
     const pos = getTargetScreenPos(e.lane, Math.max(0.02, progress));
-    const baseSize = e.kind === 'heavy' ? 36 : e.kind === 'twin' ? 25 : 29;
+    const isDrop = e.kind === 'drop';
+    const baseSize = isDrop ? 44 : e.kind === 'heavy' ? 36 : e.kind === 'twin' ? 25 : 29;
     const r = baseSize * pos.scale;
-    const color =
-      e.kind === 'heavy' ? '#facc15' : e.kind === 'twin' ? stage.secondary : stage.primary;
+    const color = isDrop
+      ? '#fde047'
+      : e.kind === 'heavy'
+        ? '#facc15'
+        : e.kind === 'twin'
+          ? stage.secondary
+          : stage.primary;
 
     const beatsAway = Math.max(0, e.targetBeat - liveBeat);
-    if (beatsAway <= 2.0) {
+    if (beatsAway <= 2.2) {
       const approachScale = 1 + beatsAway * 0.85;
       ctx.save();
       ctx.strokeStyle = color;
-      ctx.globalAlpha = Math.max(0.25, 1 - beatsAway * 0.38);
-      ctx.lineWidth = 3;
+      ctx.globalAlpha = Math.max(0.28, 1 - beatsAway * 0.36);
+      ctx.lineWidth = isDrop ? 4.5 : 3;
       ctx.beginPath();
       ctx.arc(pos.x, pos.y, r * approachScale, 0, Math.PI * 2);
       ctx.stroke();
+      if (isDrop) {
+        ctx.strokeStyle = '#ff2e93';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, r * (approachScale * 0.85), 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -1075,9 +1200,19 @@ function drawWorld(simDt: number): void {
     ctx.rotate((liveBeat + e.id) * 0.85);
     ctx.fillStyle = color;
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = isDrop ? 3.5 : 2.5;
     ctx.beginPath();
-    if (e.kind === 'heavy') {
+    if (isDrop) {
+      // 8-point Prismatic Rave Drop Star
+      for (let k = 0; k < 16; k++) {
+        const ang = (Math.PI * 2 * k) / 16;
+        const rad = k % 2 === 0 ? r * 1.15 : r * 0.56;
+        const px = Math.cos(ang) * rad;
+        const py = Math.sin(ang) * rad;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+    } else if (e.kind === 'heavy') {
       for (let k = 0; k < 6; k++) {
         const ang = (Math.PI * 2 * k) / 6;
         const px = Math.cos(ang) * r;
@@ -1104,18 +1239,14 @@ function drawWorld(simDt: number): void {
     ctx.restore();
   }
 
-  // Cyber Hero Silhouette + Plasma Blade Slash Arc
   drawHeroAndSlash(cx, strikeY + 46, stage, kickPulse);
 
-  // Live ±ms Precision Deviation Meter & Big Impact Readout
   if (phase === 'playing') {
     drawPrecisionMeter(cx, Math.min(viewH - 30, strikeY + 98));
   }
 
-  // Beams, Particles, Rings, Floating Popups
   juice.drawWorldEffects(ctx);
 
-  // Chromatic slash edge vignette pulse
   if (juice.chromaticPulse > 0.04) {
     ctx.save();
     ctx.globalAlpha = Math.min(0.45, juice.chromaticPulse * 0.25);
@@ -1254,7 +1385,6 @@ function drawStageBackdrop(
       ctx.stroke();
     }
   } else if (stage.bgStyle === 'mandala') {
-    // Counter-rotating Sacred Geometry Lotus & Runic Rings
     ctx.globalCompositeOperation = 'lighter';
     ctx.translate(cx, hy);
     for (let ring = 0; ring < 3; ring++) {
@@ -1283,7 +1413,6 @@ function drawStageBackdrop(
       ctx.restore();
     }
   } else if (stage.bgStyle === 'vortex') {
-    // Spiraling psychedelic polygon tunnel
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 8; i++) {
       const tNorm = (i / 8 + (1 - beatPhase) * 0.125) % 1;
@@ -1306,7 +1435,6 @@ function drawStageBackdrop(
       ctx.restore();
     }
   } else if (stage.bgStyle === 'spores') {
-    // Bioluminescent Forest-Psy spores + electric web lines
     ctx.globalCompositeOperation = 'lighter';
     const pts: Array<{ x: number; y: number }> = [];
     for (let i = 0; i < 20; i++) {
@@ -1330,7 +1458,6 @@ function drawStageBackdrop(
       ctx.stroke();
     }
   } else if (stage.bgStyle === 'kaleidoscope') {
-    // Mirrored Kaleidoscope Laser Shards
     ctx.globalCompositeOperation = 'lighter';
     ctx.translate(cx, hy);
     ctx.rotate(starSeed * 0.35);
@@ -1350,12 +1477,11 @@ function drawStageBackdrop(
       ctx.restore();
     }
   } else if (stage.bgStyle === 'glitch') {
-    // Hard-Psy Strobe Chevrons & Scan Slashes
     ctx.globalCompositeOperation = 'lighter';
     ctx.strokeStyle = kickPulse > 0.5 ? `${stage.primary}88` : `${stage.secondary}44`;
     ctx.lineWidth = 3;
     for (let i = 0; i < 7; i++) {
-      const offset = ((i * 90 + starSeed * 320) % viewH);
+      const offset = (i * 90 + starSeed * 320) % viewH;
       ctx.beginPath();
       ctx.moveTo(0, offset);
       ctx.lineTo(cx, offset - 50);
@@ -1363,7 +1489,6 @@ function drawStageBackdrop(
       ctx.stroke();
     }
   } else {
-    // Hyperspace 360-degree HSL rainbow wormhole + tachyon streaks
     ctx.globalCompositeOperation = 'lighter';
     const baseHue = Math.floor(starSeed * 95) % 360;
     for (let r = 0; r < 5; r++) {
@@ -1593,7 +1718,7 @@ shareCardBtn.addEventListener('click', () => {
     {
       gameId: GAME_ID,
       title: 'PULSE HERO',
-      subtitle: lang === 'ko' ? '싸이트랜스 리듬 액션 슬래셔' : 'PSYTRANCE RHYTHM SLASHER',
+      subtitle: lang === 'ko' ? '클럽 드랍 리듬 액션 슬래셔' : 'CLUB DROP RHYTHM SLASHER',
       theme: 'cyber',
       accentColor: stageSpec.primary,
       secondaryColor: stageSpec.secondary,

@@ -120,14 +120,14 @@ async function runTests() {
     assert.strictEqual(decodeChallengePayload(tampered), null);
     assert.strictEqual(decodeChallengePayload('?c=invalid.token.1234'), null);
 
-    // 3. Pulse Hero 25-stage Psytrance progression & multi-bar choreography integrity
+    // 3. Pulse Hero 25-stage Club Drop progression, Pre-Drop Vacuum & multi-bar choreography
     const seenMelodies = new Set();
     const seenGenres = new Set();
     const seenBgs = new Set();
 
     for (let s = 0; s <= 24; s++) {
       const spec = getStageSpec(s);
-      assert(spec.bpm >= 128 && spec.bpm <= 208, `Unexpected BPM ${spec.bpm} at stage ${s}`);
+      assert(spec.bpm >= 126 && spec.bpm <= 196, `Unexpected BPM ${spec.bpm} at stage ${s}`);
       assert.strictEqual(spec.bassNotes.length, 16);
       assert.strictEqual(spec.jamMelody.length, 16);
       assert.strictEqual(spec.arpNotes.length, 16);
@@ -143,6 +143,12 @@ async function runTests() {
       const bar2Sig = [];
       for (let b = 0; b < BEATS_PER_STAGE; b++) {
         const evs = getEnemyEventsForBeat(s, b);
+        if (b === 31) {
+          assert.strictEqual(evs.length, 0, `Stage ${s} beat 31 must be empty Pre-Drop Vacuum`);
+        }
+        if (b === 0 && s >= 1) {
+          assert(evs.length === 1 && evs[0].kind === 'drop', `Stage ${s} beat 0 must spawn Beat-1 Club Drop`);
+        }
         if (s === 0) {
           assert(
             evs.every((e) => e.offsetInBeat === 0),
@@ -178,7 +184,7 @@ async function runTests() {
     assert(seenMelodies.size >= 10, `Stages 4..18 must feature diverse melodies (got ${seenMelodies.size})`);
     assert(seenGenres.size >= 5, `Stages 4..18 must span multiple subgenres (got ${seenGenres.size})`);
     assert(seenBgs.size >= 5, `Stages 4..18 must span diverse backdrops (got ${seenBgs.size})`);
-    assert.strictEqual(computePulseHeroRank(165000, 12, 95), 'S+ PSY GOD');
+    assert.strictEqual(computePulseHeroRank(165000, 12, 95), 'S+ DROP GOD');
     assert.strictEqual(computePulseHeroRank(15000, 2, 10), 'B');
 
     // 4. Pixel Beat 10: 50 balanced boards + rect/tap solver + bomb 3x3 blast + deadlock check

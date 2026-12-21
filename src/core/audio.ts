@@ -1,6 +1,15 @@
 export { VariableBpmClock } from './beatClock';
 
 export type HitSoundQuality = 'perfect' | 'great' | 'early' | 'miss' | 'fever';
+export type PsySubgenre =
+  | 'techno'
+  | 'acid'
+  | 'prog_psy'
+  | 'goa'
+  | 'fullon'
+  | 'forest'
+  | 'darkpsy'
+  | 'hitech';
 
 export interface JamStrikeOptions {
   midiNote: number;
@@ -9,6 +18,8 @@ export interface JamStrikeOptions {
   absDeltaMs: number;
   combo: number;
   fever: boolean;
+  subgenre?: PsySubgenre;
+  pan?: number;
 }
 
 export function midiToFreq(midi: number): number {
@@ -443,15 +454,195 @@ export class StudioAudioEngine {
     osc.stop(time + 0.17);
   }
 
+  private connectPanned(
+    ctx: AudioContext,
+    node: AudioNode,
+    out: GainNode,
+    pan = 0
+  ): void {
+    const clamped = Math.max(-0.9, Math.min(0.9, pan));
+    if (typeof ctx.createStereoPanner === 'function' && Math.abs(clamped) > 0.01) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = clamped;
+      node.connect(panner);
+      panner.connect(out);
+    } else {
+      node.connect(out);
+    }
+  }
+
   /**
-   * Musician's keysounded rave jam hit: plays immediately in-key with club weight,
-   * supersaw/acid synth voice, and crystalline harmonic shimmer as delta approaches 0ms.
+   * Tight laser-focused Psytrance kick (stays razor clean at 150-208 BPM).
+   */
+  playPsyKick(time: number, punch = 1): void {
+    const dest = this.getDest();
+    if (!dest) return;
+    const { ctx, out } = dest;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(250 * punch, time);
+    osc.frequency.exponentialRampToValueAtTime(46, time + 0.042);
+    osc.frequency.exponentialRampToValueAtTime(35, time + 0.165);
+
+    gain.gain.setValueAtTime(0.001, time);
+    gain.gain.linearRampToValueAtTime(0.92 * punch, time + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + 0.175);
+
+    osc.connect(gain);
+    gain.connect(out);
+    osc.start(time);
+    osc.stop(time + 0.185);
+
+    const click = ctx.createOscillator();
+    const clickG = ctx.createGain();
+    click.type = 'triangle';
+    click.frequency.setValueAtTime(1500, time);
+    click.frequency.exponentialRampToValueAtTime(180, time + 0.014);
+    clickG.gain.setValueAtTime(0.35 * punch, time);
+    clickG.gain.exponentialRampToValueAtTime(0.001, time + 0.016);
+    click.connect(clickG);
+    clickG.connect(out);
+    click.start(time);
+    click.stop(time + 0.02);
+  }
+
+  /**
+   * Crispy rubbery 16th-note rolling Psytrance bass (K-B-B-B gallop).
+   */
+  playPsyBass(
+    time: number,
+    midiNote: number,
+    durSec: number,
+    cutoffHz = 1700,
+    accent = false
+  ): void {
+    const dest = this.getDest();
+    if (!dest) return;
+    const { ctx, out } = dest;
+    const safeDur = Math.max(0.045, Math.min(0.16, durSec));
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(midiToFreq(midiNote), time);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.setValueAtTime(accent ? 6.5 : 4.5, time);
+    filter.frequency.setValueAtTime(cutoffHz * (accent ? 1.25 : 1.0), time);
+    filter.frequency.exponentialRampToValueAtTime(135, time + Math.min(0.065, safeDur * 0.9));
+
+    const gain = ctx.createGain();
+    const peak = accent ? 0.28 : 0.22;
+    gain.gain.setValueAtTime(0.001, time);
+    gain.gain.linearRampToValueAtTime(peak, time + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + safeDur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(out);
+    osc.start(time);
+    osc.stop(time + safeDur + 0.01);
+  }
+
+  /**
+   * 2-Operator FM Psytrance squelch / Goa lead with stereo panning.
+   */
+  playPsyFMLead(
+    time: number,
+    midiNote: number,
+    durSec = 0.12,
+    cutoffHz = 2800,
+    modRatio = 2.0,
+    modDepth = 420,
+    pan = 0,
+    level = 0.115
+  ): void {
+    const dest = this.getDest();
+    if (!dest) return;
+    const { ctx, out } = dest;
+    const safeDur = Math.max(0.05, durSec);
+    const baseFreq = midiToFreq(midiNote);
+
+    const carrier = ctx.createOscillator();
+    carrier.type = 'sawtooth';
+    carrier.frequency.setValueAtTime(baseFreq, time);
+
+    const mod = ctx.createOscillator();
+    mod.type = 'sine';
+    mod.frequency.setValueAtTime(baseFreq * modRatio, time);
+
+    const modGain = ctx.createGain();
+    modGain.gain.setValueAtTime(modDepth, time);
+    modGain.gain.exponentialRampToValueAtTime(40, time + safeDur);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(3.6, time);
+    filter.frequency.setValueAtTime(cutoffHz, time);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(420, cutoffHz * 0.42), time + safeDur);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, time);
+    gain.gain.linearRampToValueAtTime(level, time + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + safeDur);
+
+    mod.connect(modGain);
+    modGain.connect(carrier.frequency);
+    carrier.connect(filter);
+    filter.connect(gain);
+    this.connectPanned(ctx, gain, out, pan);
+
+    mod.start(time);
+    carrier.start(time);
+    mod.stop(time + safeDur + 0.015);
+    carrier.stop(time + safeDur + 0.015);
+  }
+
+  /**
+   * Trippy alien laser droplet / psy sweep for phrase turns and drops.
+   */
+  playPsyZap(time: number, upward = false, pan = 0, level = 0.16): void {
+    const dest = this.getDest();
+    if (!dest) return;
+    const { ctx, out } = dest;
+    const dur = 0.13;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(upward ? 190 : 1950, time);
+    osc.frequency.exponentialRampToValueAtTime(upward ? 2400 : 145, time + dur);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(10, time);
+    filter.frequency.setValueAtTime(upward ? 320 : 2600, time);
+    filter.frequency.exponentialRampToValueAtTime(upward ? 3400 : 190, time + dur);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, time);
+    gain.gain.linearRampToValueAtTime(level, time + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    this.connectPanned(ctx, gain, out, pan);
+    osc.start(time);
+    osc.stop(time + dur + 0.015);
+  }
+
+  /**
+   * Musician's keysounded rave/psy jam hit: plays immediately in-key with club weight,
+   * stereo panning, subgenre-morphed lead voice, and crystalline 0ms harmonic bloom.
    */
   playJamStrike(opts: JamStrikeOptions): void {
     const dest = this.getDest();
     if (!dest) return;
     const { ctx, out } = dest;
     const t0 = ctx.currentTime;
+    const pan = opts.pan ?? 0;
+    const subgenre = opts.subgenre ?? 'techno';
 
     const precision01 = Math.max(0, Math.min(1, 1 - opts.absDeltaMs / 130));
     const flowBoost = Math.min(1, opts.combo / 24) * 550 + (opts.fever ? 650 : 0);
@@ -471,19 +662,21 @@ export class StudioAudioEngine {
     punchOsc.stop(t0 + 0.08);
     this.playHat(t0, false, 0.16 + precision01 * 0.08);
 
-    // 2) Musical in-key instrument voice by enemy kind
+    // 2) Subgenre-morphed in-key instrument voice with stereo panning
     const leadMidi = opts.midiNote + (opts.fever ? 12 : 0);
     if (opts.kind === 'heavy') {
       this.playRaveStab(t0, opts.chordRoot, 0.28, 0.19);
       this.playRaveLead(t0, leadMidi, 0.28, 3400 + flowBoost * 0.5, true);
-      // Warm sub-octave drop
+      if (subgenre === 'forest' || subgenre === 'darkpsy' || subgenre === 'hitech') {
+        this.playPsyFMLead(t0, leadMidi, 0.22, 3200, 2.5, 580, pan, 0.16);
+        this.playPsyZap(t0, true, pan, 0.14);
+      }
       this.playChipBass(t0, opts.chordRoot - 12, 0.24, 0.22);
       this.playCrash(t0, 0.22);
-    } else if (opts.kind === 'twin') {
-      // High-resonance TB-303 acid + fifth power pluck for rapid twin phrases
+    } else if (opts.kind === 'twin' || subgenre === 'acid') {
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.Q.setValueAtTime(11, t0);
+      filter.Q.setValueAtTime(subgenre === 'acid' ? 13 : 11, t0);
       filter.frequency.setValueAtTime(3600 + flowBoost, t0);
       filter.frequency.exponentialRampToValueAtTime(620, t0 + 0.18);
 
@@ -492,7 +685,7 @@ export class StudioAudioEngine {
       g.gain.linearRampToValueAtTime(0.18 + precision01 * 0.04, t0 + 0.005);
       g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.19);
       filter.connect(g);
-      g.connect(out);
+      this.connectPanned(ctx, g, out, pan);
 
       for (const offset of [0, 7]) {
         const osc = ctx.createOscillator();
@@ -502,14 +695,19 @@ export class StudioAudioEngine {
         osc.start(t0);
         osc.stop(t0 + 0.2);
       }
+    } else if (subgenre === 'forest' || subgenre === 'darkpsy' || subgenre === 'hitech') {
+      // Aggressive FM Cyber-Lead + sub punch for late-stage psy intensity
+      this.playPsyFMLead(t0, leadMidi, 0.19, 3200 + flowBoost, 2.5, 520, pan, 0.17);
+      this.playPsyFMLead(t0, leadMidi + 7, 0.15, 2600 + flowBoost, 1.5, 340, pan * 0.5, 0.09);
     } else {
-      // Rich 3-oscillator festival supersaw lead + warm sub-octave layer
-      const cutoff = 2300 + flowBoost + precision01 * 900;
+      // Goa / Full-On bright supersaw or Techno supersaw
+      const cutoff =
+        (subgenre === 'goa' || subgenre === 'fullon' ? 2900 : 2300) + flowBoost + precision01 * 900;
       const dur = 0.24;
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.Q.setValueAtTime(5.2, t0);
-      filter.frequency.setValueAtTime(cutoff * 1.65, t0);
+      filter.Q.setValueAtTime(subgenre === 'goa' || subgenre === 'fullon' ? 7.2 : 5.2, t0);
+      filter.frequency.setValueAtTime(cutoff * 1.75, t0);
       filter.frequency.exponentialRampToValueAtTime(Math.max(480, cutoff * 0.42), t0 + dur);
 
       const g = ctx.createGain();
@@ -517,7 +715,7 @@ export class StudioAudioEngine {
       g.gain.linearRampToValueAtTime(0.15 + precision01 * 0.05, t0 + 0.005);
       g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
       filter.connect(g);
-      g.connect(out);
+      this.connectPanned(ctx, g, out, pan);
 
       const leadFreq = midiToFreq(leadMidi);
       for (const detune of [-13, 0, 13]) {
@@ -536,6 +734,10 @@ export class StudioAudioEngine {
       subOsc.connect(filter);
       subOsc.start(t0);
       subOsc.stop(t0 + dur + 0.015);
+
+      if (subgenre === 'goa' || subgenre === 'fullon') {
+        this.playChipPulse(t0, leadMidi + 12, 0.14, 0.075, 'triangle');
+      }
     }
 
     // 3) Near-0ms crystalline octave + fifth shimmer bloom (<= 18ms)
@@ -549,7 +751,7 @@ export class StudioAudioEngine {
         sg.gain.linearRampToValueAtTime(0.095, t0 + 0.008);
         sg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.26);
         osc.connect(sg);
-        sg.connect(out);
+        this.connectPanned(ctx, sg, out, pan);
         osc.start(t0);
         osc.stop(t0 + 0.27);
       }

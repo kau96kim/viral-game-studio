@@ -119,15 +119,27 @@ async function runTests() {
     assert.strictEqual(decodeChallengePayload(tampered), null);
     assert.strictEqual(decodeChallengePayload('?c=invalid.token.1234'), null);
 
-    // 3. Pulse Hero stage progression & musical pattern integrity (zero orphan off-beats)
-    for (let s = 0; s <= 7; s++) {
+    // 3. Pulse Hero 25-stage Psytrance progression & multi-bar choreography integrity
+    const seenMelodies = new Set();
+    const seenGenres = new Set();
+    const seenBgs = new Set();
+
+    for (let s = 0; s <= 24; s++) {
       const spec = getStageSpec(s);
-      assert(spec.bpm >= 126 && spec.bpm <= 172, `Unexpected BPM ${spec.bpm}`);
+      assert(spec.bpm >= 128 && spec.bpm <= 208, `Unexpected BPM ${spec.bpm} at stage ${s}`);
       assert.strictEqual(spec.bassNotes.length, 16);
       assert.strictEqual(spec.jamMelody.length, 16);
       assert.strictEqual(spec.arpNotes.length, 16);
       assert.strictEqual(spec.chordRoots.length, 4);
+      if (s >= 4 && s <= 18) {
+        seenMelodies.add(spec.jamMelody.join(','));
+        seenGenres.add(spec.subgenreLabel);
+        seenBgs.add(spec.bgStyle);
+      }
+
       let stageHits = 0;
+      const bar0Sig = [];
+      const bar2Sig = [];
       for (let b = 0; b < BEATS_PER_STAGE; b++) {
         const evs = getEnemyEventsForBeat(s, b);
         if (s === 0) {
@@ -147,12 +159,26 @@ async function runTests() {
           assert(Number.isFinite(ev.jamMidi) && ev.jamMidi >= 48, `Invalid jamMidi ${ev.jamMidi}`);
           assert(Number.isFinite(ev.chordRoot) && ev.chordRoot >= 30, `Invalid chordRoot ${ev.chordRoot}`);
         }
+        const sig = evs.map((e) => `${e.offsetInBeat}:${e.kind}:${e.lane}`).join('|');
+        if (b < 8) bar0Sig.push(sig);
+        if (b >= 16 && b < 24) bar2Sig.push(sig);
         stageHits += evs.length;
       }
       assert(stageHits >= 12, `Stage ${s} has too few hits: ${stageHits}`);
+      if (s >= 3) {
+        assert.notStrictEqual(
+          bar0Sig.join(';'),
+          bar2Sig.join(';'),
+          `Stage ${s} Bar 0 and Bar 2 must evolve rather than cloning a static 8-beat loop`
+        );
+      }
     }
-    assert.strictEqual(computePulseHeroRank(95000, 5, 65), 'S+ RAVE GOD');
-    assert.strictEqual(computePulseHeroRank(12000, 2, 10), 'B');
+    assert(getStageSpec(17).bpm > getStageSpec(5).bpm, 'BPM must keep escalating past Stage 5 through 18');
+    assert(seenMelodies.size >= 10, `Stages 4..18 must feature diverse melodies (got ${seenMelodies.size})`);
+    assert(seenGenres.size >= 5, `Stages 4..18 must span multiple subgenres (got ${seenGenres.size})`);
+    assert(seenBgs.size >= 5, `Stages 4..18 must span diverse backdrops (got ${seenBgs.size})`);
+    assert.strictEqual(computePulseHeroRank(165000, 12, 95), 'S+ PSY GOD');
+    assert.strictEqual(computePulseHeroRank(15000, 2, 10), 'B');
 
     // 4. Pixel Beat 10: 50 balanced boards + rect/tap solver + bomb 3x3 blast + deadlock check
     const rng = makeSeededRng(20261221);

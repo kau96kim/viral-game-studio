@@ -152,6 +152,9 @@ export class ScreenJuice {
         vRot: (Math.random() - 0.5) * rotSpeed
       });
     }
+    if (this.particles.length > 220) {
+      this.particles.splice(0, this.particles.length - 220);
+    }
   }
 
   spawnRing(x: number, y: number, maxRadius: number, color: string, width = 4, life = 0.36): void {
@@ -165,6 +168,9 @@ export class ScreenJuice {
       life,
       maxLife: life
     });
+    if (this.rings.length > 26) {
+      this.rings.splice(0, this.rings.length - 26);
+    }
   }
 
   spawnBeam(
@@ -186,6 +192,9 @@ export class ScreenJuice {
       life,
       maxLife: life
     });
+    if (this.beams.length > 24) {
+      this.beams.splice(0, this.beams.length - 24);
+    }
   }
 
   spawnCrossBeams(
@@ -198,6 +207,22 @@ export class ScreenJuice {
   ): void {
     this.spawnBeam(x, y, angleOffsetRad, length, 14, colorA, 0.28);
     this.spawnBeam(x, y, angleOffsetRad + Math.PI / 2, length, 14, colorB, 0.28);
+  }
+
+  spawnPsyBurst(
+    x: number,
+    y: number,
+    rayCount: number,
+    length: number,
+    colorA: string,
+    colorB: string,
+    angleOffset = 0
+  ): void {
+    const rays = Math.max(2, Math.min(8, Math.floor(rayCount)));
+    for (let i = 0; i < rays; i++) {
+      const ang = angleOffset + (Math.PI * i) / rays;
+      this.spawnBeam(x, y, ang, length, 11, i % 2 === 0 ? colorA : colorB, 0.26);
+    }
   }
 
   spawnPopup(

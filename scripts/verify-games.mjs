@@ -124,10 +124,12 @@ async function runTests() {
     assert.strictEqual(decodeChallengePayload(tampered), null);
     assert.strictEqual(decodeChallengePayload('?c=invalid.token.1234'), null);
 
-    // 3. Pulse Hero 25-stage Club Drop progression, Pre-Drop Vacuum & multi-bar choreography
+    // 3. Pulse Hero 25-stage Syncopation, 6 Unique Builds, Pre-Drop Vacuum & 1:1 Melody Lock
     const seenMelodies = new Set();
     const seenGenres = new Set();
     const seenBgs = new Set();
+    const uniqueBuildSigs = new Set();
+    let stage0HasSyncopation = false;
 
     for (let s = 0; s <= 24; s++) {
       const spec = getStageSpec(s);
@@ -157,6 +159,7 @@ async function runTests() {
       let stageHits = 0;
       const bar0Sig = [];
       const bar2Sig = [];
+      const buildSig = [];
       for (let b = 0; b < BEATS_PER_STAGE; b++) {
         const evs = getEnemyEventsForBeat(s, b);
         if (b === 31) {
@@ -170,24 +173,14 @@ async function runTests() {
         if (b === 0 && s >= 1) {
           assert(evs.length === 1 && evs[0].kind === 'drop', `Stage ${s} beat 0 must spawn Beat-1 Club Drop`);
         }
-        if (s === 0) {
-          assert(
-            evs.every((e) => e.offsetInBeat === 0),
-            `Stage 0 beat ${b} must use downbeats only`
-          );
-        }
-        const hasOffBeat = evs.some((e) => e.offsetInBeat === 0.5);
-        if (hasOffBeat) {
-          assert(
-            evs.some((e) => e.offsetInBeat === 0),
-            `Stage ${s} beat ${b} has orphan 0.5 off-beat without downbeat anchor`
-          );
+        if (s === 0 && evs.some((e) => e.offsetInBeat === 0.25 || e.offsetInBeat === 0.5 || e.offsetInBeat === 0.75)) {
+          stage0HasSyncopation = true;
         }
         for (const ev of evs) {
           assert(Number.isFinite(ev.jamMidi) && ev.jamMidi >= 48, `Invalid jamMidi ${ev.jamMidi}`);
           assert(Number.isFinite(ev.chordRoot) && ev.chordRoot >= 30, `Invalid chordRoot ${ev.chordRoot}`);
-          // 1:1 Chart-to-Melody Lock Invariant: every target lands on an exact audible lead onset!
-          const stepIndex = ev.offsetInBeat === 0.5 ? 2 : 0;
+          // 1:1 Chart-to-Melody Lock Invariant across all 16th subdivisions (0, 0.25, 0.5, 0.75)
+          const stepIndex = Math.round(ev.offsetInBeat * 4);
           const lockedLead = getLeadNoteAtStep(spec, b, stepIndex);
           assert(
             lockedLead !== null && lockedLead.midi >= 48,
@@ -197,7 +190,11 @@ async function runTests() {
         const sig = evs.map((e) => `${e.offsetInBeat}:${e.kind}:${e.lane}`).join('|');
         if (b < 8) bar0Sig.push(sig);
         if (b >= 16 && b < 24) bar2Sig.push(sig);
+        if (b >= 24 && b <= 30) buildSig.push(sig);
         stageHits += evs.length;
+      }
+      if (s <= 5) {
+        uniqueBuildSigs.add(buildSig.join(';'));
       }
       assert(stageHits >= 12, `Stage ${s} has too few hits: ${stageHits}`);
       assert.notStrictEqual(
@@ -206,6 +203,12 @@ async function runTests() {
         `Stage ${s} Bar 0 and Bar 2 must evolve rather than cloning a static loop`
       );
     }
+    assert.strictEqual(stage0HasSyncopation, true, 'Stage 0 must include syncopated subdivisions');
+    assert.strictEqual(
+      uniqueBuildSigs.size,
+      6,
+      `Expected 6 unique Pre-Drop Build patterns across stages 0..5, got ${uniqueBuildSigs.size}`
+    );
     assert(getStageSpec(17).bpm > getStageSpec(5).bpm, 'BPM must keep escalating past Stage 5 through 18');
     assert(seenMelodies.size >= 10, `Stages 4..18 must feature diverse melodies (got ${seenMelodies.size})`);
     assert(seenGenres.size >= 5, `Stages 4..18 must span multiple subgenres (got ${seenGenres.size})`);

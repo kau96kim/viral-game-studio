@@ -28,6 +28,7 @@ export interface ArcadeHitSfxOptions {
   kind: 'drone' | 'twin' | 'heavy' | 'drop';
   absDeltaMs: number;
   fever: boolean;
+  pan?: number;
 }
 
 export interface JamStrikeOptions {
@@ -1280,7 +1281,7 @@ export class StudioAudioEngine {
   }
 
   /**
-   * Zero-melody tactile percussion & impact SFX (Taiko DON/KA + Rhythm Doctor + Club slam).
+   * Zero-melody AAA percussive & saber-slice transients (Beat Saber x Taiko DON/KA x Rhythm Doctor).
    * Routed unducked at 0ms input latency without any melodic pitches.
    */
   playArcadeHitSfx(opts: ArcadeHitSfxOptions): void {
@@ -1290,52 +1291,61 @@ export class StudioAudioEngine {
     const t0 = ctx.currentTime;
     const precision01 = Math.max(0, Math.min(1, 1 - opts.absDeltaMs / 130));
     const feverScale = opts.fever ? 1.08 : 1.0;
+    const microPan = Math.max(-0.25, Math.min(0.25, opts.pan ?? 0));
 
     if (opts.kind === 'drop') {
       const sub = ctx.createOscillator();
       const subG = ctx.createGain();
       sub.type = 'sine';
-      sub.frequency.setValueAtTime(125, t0);
-      sub.frequency.exponentialRampToValueAtTime(36, t0 + 0.24);
+      sub.frequency.setValueAtTime(140, t0);
+      sub.frequency.exponentialRampToValueAtTime(33, t0 + 0.3);
       subG.gain.setValueAtTime(0.001, t0);
-      subG.gain.linearRampToValueAtTime(0.52 * feverScale, t0 + 0.004);
-      subG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.25);
+      subG.gain.linearRampToValueAtTime(0.58 * feverScale, t0 + 0.004);
+      subG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.31);
       sub.connect(subG);
       subG.connect(kick);
       sub.start(t0);
-      sub.stop(t0 + 0.26);
+      sub.stop(t0 + 0.32);
 
       const mid = ctx.createOscillator();
       const midG = ctx.createGain();
       mid.type = 'triangle';
-      mid.frequency.setValueAtTime(240, t0);
-      mid.frequency.exponentialRampToValueAtTime(68, t0 + 0.07);
+      mid.frequency.setValueAtTime(260, t0);
+      mid.frequency.exponentialRampToValueAtTime(64, t0 + 0.075);
       midG.gain.setValueAtTime(0.001, t0);
-      midG.gain.linearRampToValueAtTime(0.36 * feverScale, t0 + 0.003);
-      midG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.075);
+      midG.gain.linearRampToValueAtTime(0.38 * feverScale, t0 + 0.003);
+      midG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.08);
       mid.connect(midG);
       midG.connect(kick);
       mid.start(t0);
-      mid.stop(t0 + 0.085);
+      mid.stop(t0 + 0.09);
 
       if (this.noiseBuffer) {
-        const src = ctx.createBufferSource();
-        src.buffer = this.noiseBuffer;
-        const bp = ctx.createBiquadFilter();
-        bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(1650, t0);
-        bp.Q.value = 1.4;
-        const ng = ctx.createGain();
-        ng.gain.setValueAtTime(0.001, t0);
-        ng.gain.linearRampToValueAtTime(0.34 * feverScale, t0 + 0.003);
-        ng.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
-        src.connect(bp);
-        bp.connect(ng);
-        ng.connect(kick);
-        src.start(t0);
-        src.stop(t0 + 0.15);
+        const dropClaps = [
+          { delay: 0, freq: 1750, pan: 0, gain: 0.34 },
+          { delay: 0.009, freq: 2600, pan: -0.55, gain: 0.25 },
+          { delay: 0.014, freq: 3100, pan: 0.55, gain: 0.25 }
+        ];
+        for (const dc of dropClaps) {
+          const td = t0 + dc.delay;
+          const src = ctx.createBufferSource();
+          src.buffer = this.noiseBuffer;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(dc.freq, td);
+          bp.Q.value = 1.4;
+          const ng = ctx.createGain();
+          ng.gain.setValueAtTime(0.001, td);
+          ng.gain.linearRampToValueAtTime(dc.gain * feverScale, td + 0.003);
+          ng.gain.exponentialRampToValueAtTime(0.001, td + 0.15);
+          src.connect(bp);
+          bp.connect(ng);
+          this.connectPanned(ctx, ng, kick, dc.pan);
+          src.start(td);
+          src.stop(td + 0.165);
+        }
       }
-      this.playCrash(t0, 0.28);
+      this.playCrash(t0, 0.32);
       return;
     }
 
@@ -1343,165 +1353,168 @@ export class StudioAudioEngine {
       const punch = ctx.createOscillator();
       const punchG = ctx.createGain();
       punch.type = 'sine';
-      punch.frequency.setValueAtTime(175, t0);
-      punch.frequency.exponentialRampToValueAtTime(48, t0 + 0.095);
+      punch.frequency.setValueAtTime(195, t0);
+      punch.frequency.exponentialRampToValueAtTime(42, t0 + 0.105);
       punchG.gain.setValueAtTime(0.001, t0);
-      punchG.gain.linearRampToValueAtTime(0.48 * feverScale, t0 + 0.003);
-      punchG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.1);
+      punchG.gain.linearRampToValueAtTime(0.54 * feverScale, t0 + 0.003);
+      punchG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.112);
       punch.connect(punchG);
       punchG.connect(kick);
       punch.start(t0);
-      punch.stop(t0 + 0.11);
+      punch.stop(t0 + 0.12);
 
       const snap = ctx.createOscillator();
       const snapG = ctx.createGain();
       snap.type = 'triangle';
-      snap.frequency.setValueAtTime(1600, t0);
-      snap.frequency.exponentialRampToValueAtTime(220, t0 + 0.014);
+      snap.frequency.setValueAtTime(1650, t0);
+      snap.frequency.exponentialRampToValueAtTime(210, t0 + 0.015);
       snapG.gain.setValueAtTime(0.001, t0);
-      snapG.gain.linearRampToValueAtTime(0.32 * feverScale, t0 + 0.002);
-      snapG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.018);
+      snapG.gain.linearRampToValueAtTime(0.34 * feverScale, t0 + 0.002);
+      snapG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.019);
       snap.connect(snapG);
       snapG.connect(kick);
       snap.start(t0);
-      snap.stop(t0 + 0.022);
+      snap.stop(t0 + 0.024);
 
       if (this.noiseBuffer) {
-        const bursts = [
-          { delay: 0, freq: 1850, gain: 0.28 },
-          { delay: 0.011, freq: 3400, gain: 0.26 }
+        const whips = [
+          { delay: 0, freq: 1900, pan: 0, gain: 0.28 },
+          { delay: 0.01, freq: 3200, pan: -0.65, gain: 0.25 },
+          { delay: 0.01, freq: 4100, pan: 0.65, gain: 0.25 }
         ];
-        for (const b of bursts) {
-          const tb = t0 + b.delay;
+        for (const w of whips) {
+          const tw = t0 + w.delay;
           const src = ctx.createBufferSource();
           src.buffer = this.noiseBuffer;
           const bp = ctx.createBiquadFilter();
           bp.type = 'bandpass';
-          bp.frequency.setValueAtTime(b.freq, tb);
-          bp.Q.value = 1.8;
+          bp.frequency.setValueAtTime(w.freq, tw);
+          bp.Q.value = 1.9;
           const ng = ctx.createGain();
-          ng.gain.setValueAtTime(0.001, tb);
-          ng.gain.linearRampToValueAtTime(b.gain * feverScale, tb + 0.002);
-          ng.gain.exponentialRampToValueAtTime(0.001, tb + 0.075);
+          ng.gain.setValueAtTime(0.001, tw);
+          ng.gain.linearRampToValueAtTime(w.gain * feverScale, tw + 0.002);
+          ng.gain.exponentialRampToValueAtTime(0.001, tw + 0.08);
           src.connect(bp);
           bp.connect(ng);
-          ng.connect(kick);
-          src.start(tb);
-          src.stop(tb + 0.085);
+          this.connectPanned(ctx, ng, kick, w.pan);
+          src.start(tw);
+          src.stop(tw + 0.09);
         }
       }
       return;
     }
 
     if (opts.kind === 'twin') {
-      // KA: Razor-sharp wooden/metallic rimshot + stick crack
+      // KA: Razor-sharp katana/saber rim-slice stereo-panned subtly on 16th/8th bursts
       const rim = ctx.createOscillator();
       const rimG = ctx.createGain();
       rim.type = 'triangle';
-      rim.frequency.setValueAtTime(1040, t0);
-      rim.frequency.exponentialRampToValueAtTime(660, t0 + 0.018);
+      rim.frequency.setValueAtTime(1280, t0);
+      rim.frequency.exponentialRampToValueAtTime(720, t0 + 0.015);
       rimG.gain.setValueAtTime(0.001, t0);
       rimG.gain.linearRampToValueAtTime(0.3 * feverScale, t0 + 0.002);
-      rimG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.022);
+      rimG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.019);
       rim.connect(rimG);
-      rimG.connect(kick);
+      this.connectPanned(ctx, rimG, kick, microPan);
       rim.start(t0);
-      rim.stop(t0 + 0.026);
+      rim.stop(t0 + 0.024);
 
       if (this.noiseBuffer) {
         const crackSrc = ctx.createBufferSource();
         crackSrc.buffer = this.noiseBuffer;
         const bp = ctx.createBiquadFilter();
         bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(2750, t0);
-        bp.Q.value = 3.2;
+        bp.frequency.setValueAtTime(3200, t0);
+        bp.Q.value = 3.6;
         const cg = ctx.createGain();
         cg.gain.setValueAtTime(0.001, t0);
-        cg.gain.linearRampToValueAtTime(0.34 * feverScale, t0 + 0.002);
-        cg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.026);
+        cg.gain.linearRampToValueAtTime(0.35 * feverScale, t0 + 0.002);
+        cg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.022);
         crackSrc.connect(bp);
         bp.connect(cg);
-        cg.connect(kick);
+        this.connectPanned(ctx, cg, kick, microPan);
         crackSrc.start(t0);
-        crackSrc.stop(t0 + 0.032);
+        crackSrc.stop(t0 + 0.028);
 
-        const tickSrc = ctx.createBufferSource();
-        tickSrc.buffer = this.noiseBuffer;
+        const sliceSrc = ctx.createBufferSource();
+        sliceSrc.buffer = this.noiseBuffer;
         const hp = ctx.createBiquadFilter();
         hp.type = 'highpass';
-        hp.frequency.setValueAtTime(7600, t0);
-        const tg = ctx.createGain();
-        tg.gain.setValueAtTime(0.001, t0);
-        tg.gain.linearRampToValueAtTime(0.18 * feverScale, t0 + 0.002);
-        tg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.016);
-        tickSrc.connect(hp);
-        hp.connect(tg);
-        tg.connect(kick);
-        tickSrc.start(t0);
-        tickSrc.stop(t0 + 0.022);
+        hp.frequency.setValueAtTime(8400, t0);
+        const sg = ctx.createGain();
+        sg.gain.setValueAtTime(0.001, t0);
+        sg.gain.linearRampToValueAtTime(0.2 * feverScale, t0 + 0.002);
+        sg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.018);
+        sliceSrc.connect(hp);
+        hp.connect(sg);
+        this.connectPanned(ctx, sg, kick, microPan);
+        sliceSrc.start(t0);
+        sliceSrc.stop(t0 + 0.024);
       }
       return;
     }
 
-    // DON ('drone'): Tight punchy drum head body + crisp skin slap + subtle 0ms hi-def sparkle
+    // DON ('drone'): Tight chest punch + plasma air-cut + glassy crystal snap on CRITICAL/ZERO SYNC
     const body = ctx.createOscillator();
     const bodyG = ctx.createGain();
     body.type = 'sine';
-    body.frequency.setValueAtTime(168, t0);
-    body.frequency.exponentialRampToValueAtTime(56, t0 + 0.058);
+    body.frequency.setValueAtTime(185, t0);
+    body.frequency.exponentialRampToValueAtTime(49, t0 + 0.055);
     bodyG.gain.setValueAtTime(0.001, t0);
-    bodyG.gain.linearRampToValueAtTime((0.42 + precision01 * 0.08) * feverScale, t0 + 0.003);
-    bodyG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.064);
+    bodyG.gain.linearRampToValueAtTime((0.46 + precision01 * 0.08) * feverScale, t0 + 0.003);
+    bodyG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.06);
     body.connect(bodyG);
-    bodyG.connect(kick);
+    this.connectPanned(ctx, bodyG, kick, microPan * 0.5);
     body.start(t0);
-    body.stop(t0 + 0.072);
+    body.stop(t0 + 0.068);
 
     const click = ctx.createOscillator();
     const clickG = ctx.createGain();
     click.type = 'triangle';
-    click.frequency.setValueAtTime(1350, t0);
-    click.frequency.exponentialRampToValueAtTime(190, t0 + 0.012);
+    click.frequency.setValueAtTime(1500, t0);
+    click.frequency.exponentialRampToValueAtTime(190, t0 + 0.011);
     clickG.gain.setValueAtTime(0.001, t0);
-    clickG.gain.linearRampToValueAtTime(0.26 * feverScale, t0 + 0.002);
-    clickG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.016);
+    clickG.gain.linearRampToValueAtTime(0.28 * feverScale, t0 + 0.002);
+    clickG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.015);
     click.connect(clickG);
-    clickG.connect(kick);
+    this.connectPanned(ctx, clickG, kick, microPan * 0.5);
     click.start(t0);
     click.stop(t0 + 0.02);
 
     if (this.noiseBuffer) {
-      const slapSrc = ctx.createBufferSource();
-      slapSrc.buffer = this.noiseBuffer;
+      // Plasma saber air-cut sweep
+      const cutSrc = ctx.createBufferSource();
+      cutSrc.buffer = this.noiseBuffer;
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(1400, t0);
-      bp.Q.value = 1.6;
-      const sg = ctx.createGain();
-      sg.gain.setValueAtTime(0.001, t0);
-      sg.gain.linearRampToValueAtTime(0.26 * feverScale, t0 + 0.002);
-      sg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.032);
-      slapSrc.connect(bp);
-      bp.connect(sg);
-      sg.connect(kick);
-      slapSrc.start(t0);
-      slapSrc.stop(t0 + 0.04);
+      bp.frequency.setValueAtTime(3600, t0);
+      bp.frequency.exponentialRampToValueAtTime(920, t0 + 0.038);
+      bp.Q.value = 2.0;
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.001, t0);
+      cg.gain.linearRampToValueAtTime(0.3 * feverScale, t0 + 0.002);
+      cg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.038);
+      cutSrc.connect(bp);
+      bp.connect(cg);
+      this.connectPanned(ctx, cg, kick, microPan);
+      cutSrc.start(t0);
+      cutSrc.stop(t0 + 0.045);
 
-      if (opts.absDeltaMs <= 20) {
+      if (opts.absDeltaMs <= 35) {
         const sparkSrc = ctx.createBufferSource();
         sparkSrc.buffer = this.noiseBuffer;
         const shp = ctx.createBiquadFilter();
         shp.type = 'highpass';
-        shp.frequency.setValueAtTime(4800, t0);
+        shp.frequency.setValueAtTime(6800, t0);
         const spg = ctx.createGain();
         spg.gain.setValueAtTime(0.001, t0);
-        spg.gain.linearRampToValueAtTime(0.2 * feverScale, t0 + 0.002);
-        spg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.024);
+        spg.gain.linearRampToValueAtTime(0.24 * feverScale, t0 + 0.002);
+        spg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.016);
         sparkSrc.connect(shp);
         shp.connect(spg);
-        spg.connect(kick);
+        this.connectPanned(ctx, spg, kick, microPan);
         sparkSrc.start(t0);
-        sparkSrc.stop(t0 + 0.03);
+        sparkSrc.stop(t0 + 0.022);
       }
     }
   }

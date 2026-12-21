@@ -45,6 +45,9 @@ const PERFECT_MS = 68;
 const GREAT_MS = 132;
 const EARLY_PENALTY_MS = 235;
 const MAX_SHIELDS = 5;
+const MICRO_STAGGER_PX = 18;
+const UI_FONT = "'Inter', 'Pretendard', system-ui, -apple-system, sans-serif";
+const MONO_FONT = "'JetBrains Mono', ui-monospace, 'SFMono-Regular', monospace";
 
 const audio = new StudioAudioEngine(getStudioPrefs().muted);
 const clock = new VariableBpmClock(getStageSpec(0).bpm, 0);
@@ -122,6 +125,7 @@ let feverBeatsLeft = 0;
 let dropEnergy = 0.85;
 let heroSlashAnim = 0;
 let heroSlashDir = 1;
+let heroSlashDual = false;
 let kickPulse = 0;
 let railFlash = 0;
 let dropBannerTimer = 0;
@@ -162,7 +166,7 @@ function getRailGeometry(): {
 } {
   return {
     cx: viewW * 0.5,
-    trackTopY: Math.max(92, viewH * 0.14),
+    trackTopY: Math.max(84, viewH * 0.13),
     strikeY: Math.round(viewH * 0.74),
     railHalfW: Math.min(118, viewW * 0.28)
   };
@@ -209,7 +213,7 @@ function getAccuracyPct(): number {
 function updateLanguageTexts(): void {
   const lang = getLang();
   langBtn.textContent = lang === 'ko' ? 'EN' : 'KO';
-  muteBtn.textContent = audio.isMuted() ? '🔇' : '🔊';
+  muteBtn.textContent = audio.isMuted() ? 'AUDIO: OFF' : 'AUDIO: ON';
 
   document.querySelectorAll<HTMLElement>('[data-ko]').forEach((el) => {
     const val = lang === 'ko' ? el.dataset.ko : el.dataset.en;
@@ -220,16 +224,16 @@ function updateLanguageTexts(): void {
   titleBestEl.textContent =
     stats.bestScore > 0
       ? t(
-          `내 최고 기록: ${stats.bestScore.toLocaleString('en-US')} (${stats.lastRank})`,
-          `BEST: ${stats.bestScore.toLocaleString('en-US')} (${stats.lastRank})`
+          `BEST SCORE // ${stats.bestScore.toLocaleString('en-US')} (${stats.lastRank})`,
+          `BEST SCORE // ${stats.bestScore.toLocaleString('en-US')} (${stats.lastRank})`
         )
-      : t('첫 클럽 드랍 기록을 세워보세요!', 'SET YOUR FIRST CLUB DROP RECORD!');
+      : t('NO RECORD YET // SET THE FIRST DROP', 'NO RECORD YET // SET THE FIRST DROP');
 
   if (rivalChallenge) {
     titleRivalBanner.hidden = false;
     titleRivalBanner.textContent = t(
-      `🔥 도전장 도착! 목표 점수: ${rivalChallenge.s.toLocaleString('en-US')} (${rivalChallenge.r})`,
-      `🔥 RIVAL CHALLENGE! TARGET: ${rivalChallenge.s.toLocaleString('en-US')} (${rivalChallenge.r})`
+      `CHALLENGE // TARGET SCORE ${rivalChallenge.s.toLocaleString('en-US')} (${rivalChallenge.r})`,
+      `CHALLENGE // TARGET ${rivalChallenge.s.toLocaleString('en-US')} (${rivalChallenge.r})`
     );
   }
 
@@ -244,24 +248,24 @@ function updateHud(): void {
   comboEl.textContent = `${combo}`;
   const mult = getMultiplier();
   multEl.textContent = `x${mult}`;
-  multEl.style.color = feverBeatsLeft > 0 ? '#facc15' : stageSpec.primary;
+  multEl.style.color = feverBeatsLeft > 0 ? '#fde047' : stageSpec.primary;
 
   stageBadgeEl.textContent = `${stageSpec.codeName} · ${stageSpec.subgenreLabel}`;
   bpmBadgeEl.textContent = `${clock.getBpm()} BPM`;
   bpmBadgeEl.style.borderColor = stageSpec.primary;
 
-  let hearts = '';
+  let shieldHtml = '';
   for (let i = 0; i < MAX_SHIELDS; i++) {
-    hearts += i < shields ? '◆' : '◇';
+    shieldHtml += `<span class="shield-seg${i < shields ? ' active' : ''}"></span>`;
   }
-  shieldsEl.textContent = hearts;
-  shieldsEl.style.color = shields <= 1 ? '#fb7185' : stageSpec.primary;
+  shieldsEl.innerHTML = shieldHtml;
+  shieldsEl.classList.toggle('low', shields <= 1);
 
   const feverPct = feverBeatsLeft > 0 ? (feverBeatsLeft / 16) * 100 : feverCharge;
   feverFillEl.style.width = `${Math.max(0, Math.min(100, feverPct)).toFixed(0)}%`;
   feverFillEl.style.background =
     feverBeatsLeft > 0
-      ? 'linear-gradient(90deg, #facc15, #ff2e93, #00f5d4)'
+      ? 'linear-gradient(90deg, #fde047, #ff2a5f, #00f0ff)'
       : `linear-gradient(90deg, ${stageSpec.secondary}, ${stageSpec.primary})`;
 
   if (rivalChallenge) {
@@ -270,11 +274,8 @@ function updateHud(): void {
     rivalFillEl.style.width = `${pct.toFixed(1)}%`;
     const beaten = score >= rivalChallenge.s;
     rivalLabelEl.textContent = beaten
-      ? t('🏆 라이벌 기록 추월!', '🏆 RIVAL BEATEN!')
-      : t(
-          `목표 ${rivalChallenge.s.toLocaleString('en-US')}`,
-          `TARGET ${rivalChallenge.s.toLocaleString('en-US')}`
-        );
+      ? 'RIVAL OVERTAKEN'
+      : `TARGET ${rivalChallenge.s.toLocaleString('en-US')}`;
   }
 }
 
@@ -283,7 +284,7 @@ function triggerStageBanner(stage: StageThemeSpec): void {
   dropTitleEl.textContent = getLang() === 'ko' ? stage.titleKo : stage.titleEn;
   dropBannerEl.style.borderColor = stage.primary;
   dropBannerEl.classList.add('active');
-  dropBannerTimer = 2.3;
+  dropBannerTimer = 2.1;
 }
 
 function setOverlayVisibility(): void {
@@ -327,6 +328,7 @@ async function startNewRun(): Promise<void> {
   feverBeatsLeft = 0;
   dropEnergy = 0.85;
   heroSlashAnim = 0;
+  heroSlashDual = false;
   kickPulse = 1;
   railFlash = 0;
   recentTimings = [];
@@ -353,7 +355,7 @@ function scheduleAudioAndEnemies(): void {
     const beatDurSec = 60 / clock.getBpm();
     const stepDurSec = beatDurSec * 0.25;
 
-    // 1) Spawn approaching targets at exact lookahead lead time (starts during count-in!)
+    // 1) Spawn approaching targets including 16th-note subdivisions (0, 0.25, 0.5, 0.75)
     while (nextSpawnWholeBeat <= wholeBeat + Math.ceil(LEAD_BEATS) + 1) {
       const spawnMusicBeat = nextSpawnWholeBeat - RUN_START_COUNTIN_BEATS;
       if (spawnMusicBeat >= 0) {
@@ -370,7 +372,7 @@ function scheduleAudioAndEnemies(): void {
             leadBeats: LEAD_BEATS,
             targetTimeSec: clock.getTimeForBeat(targetBeat),
             kind: sp.kind,
-            lane: 0,
+            lane: sp.lane,
             jamMidi: sp.jamMidi,
             chordRoot: sp.chordRoot,
             resolved: false
@@ -380,7 +382,7 @@ function scheduleAudioAndEnemies(): void {
       nextSpawnWholeBeat += 1;
     }
 
-    // 2) Run-Start 4-Beat Count-In (Beats 0..3 -> First Stage Hit on Beat 4!)
+    // 2) Run-Start 4-Beat Count-In (Beats 0..3 -> First Stage Hit on Beat 4)
     const musicBeat = wholeBeat - RUN_START_COUNTIN_BEATS;
     if (musicBeat < 0) {
       if (stepInBeat === 0) {
@@ -412,7 +414,7 @@ function scheduleAudioAndEnemies(): void {
       }
     }
 
-    // PRE-DROP VACUUM ON BEAT 31: cut music dramatically before Beat 0 Drop!
+    // PRE-DROP VACUUM ON BEAT 31
     if (localBeat === 31) {
       if (stepInBeat === 0) {
         audio.playPreDropVacuumCue(stepAudioSec, beatDurSec);
@@ -421,7 +423,7 @@ function scheduleAudioAndEnemies(): void {
       continue;
     }
 
-    // DJ Booth Highpass Sweep during Bar 3 Build-up (beats 24..30) -> SLAM open on Beat 0!
+    // DJ Booth Highpass Sweep during Bar 3 Build-up (beats 24..30) -> SLAM open on Beat 0
     if (stepInBeat === 0) {
       if (localBeat === 0) {
         audio.setBuildHighpass(20, stepAudioSec);
@@ -517,7 +519,7 @@ function scheduleAudioAndEnemies(): void {
       }
     }
 
-    // C) 100% Clock-Locked Catchy Sequenced Lead Hook (1:1 matched to chart notes!)
+    // C) 100% Clock-Locked Catchy Sequenced Lead Hook (1:1 matched to chart notes)
     const leadNote = getLeadNoteAtStep(stage, localBeat, stepInBeat);
     const stereoPan = Math.sin(nextStep16th * 0.55) * 0.25;
     if (leadNote) {
@@ -533,7 +535,6 @@ function scheduleAudioAndEnemies(): void {
         0.18
       );
     } else if (stageIdx >= 4 && nextStep16th % 4 === 2 && localBeat < 24) {
-      // Subtle stereo background FM shimmer only when lead rests
       const arpMidi = stage.arpNotes[nextStep16th % stage.arpNotes.length];
       audio.playPsyFMLead(
         stepAudioSec,
@@ -565,18 +566,18 @@ function scheduleAudioAndEnemies(): void {
     maxBpmReached = Math.max(maxBpmReached, spec.bpm);
     triggerStageBanner(spec);
     const { cx, strikeY } = getRailGeometry();
-    juice.addFlash(spec.primary, 0.36, 2.1);
-    juice.addShake(14, 280, 0, 1);
+    juice.addFlash(spec.primary, 0.3, 2.2);
+    juice.addShake(14, 260, 0, 1);
     juice.spawnPsyBurst(
       cx,
-      viewH * 0.25,
+      strikeY,
       6,
       Math.max(viewW, viewH) * 0.65,
       spec.primary,
       spec.secondary,
       liveStageIdx * 0.4
     );
-    juice.spawnRing(cx, strikeY, Math.max(viewW, viewH) * 0.55, spec.primary, 6, 0.55);
+    juice.spawnRing(cx, strikeY, Math.max(viewW, viewH) * 0.5, spec.primary, 5, 0.5);
     updateHud();
   }
 }
@@ -592,13 +593,13 @@ function handleSlashInput(): void {
 
   heroSlashAnim = 1;
   heroSlashDir *= -1;
+  heroSlashDual = false;
 
   const inputAudioTime = getSyncedAudioTime();
   const pending = enemies
     .filter((e) => !e.resolved)
     .sort((a, b) => a.targetBeat - b.targetBeat);
 
-  // Strict chronological matching prevents a late DON input from stealing the following KA note
   let bestEnemy: ActiveEnemy | null = null;
   let bestSignedMs = 0;
   let bestAbsMs = Infinity;
@@ -626,6 +627,7 @@ function handleSlashInput(): void {
     const isCritical = !isZeroSync && bestAbsMs <= CRITICAL_MS;
     const isPerfect = !isZeroSync && !isCritical && bestAbsMs <= PERFECT_MS;
 
+    heroSlashDual = isHeavy || isDrop;
     combo += 1;
     maxCombo = Math.max(maxCombo, combo);
     dropEnergy = 1.0;
@@ -640,16 +642,19 @@ function handleSlashInput(): void {
       greatCount += 1;
     }
 
-    // Tactile zero-melody percussive drum/impact hit-sound!
+    // Tactile zero-melody percussive & saber-slice transient SFX!
     audio.playArcadeHitSfx({
       kind: bestEnemy.kind,
       absDeltaMs: bestAbsMs,
-      fever: feverBeatsLeft > 0
+      fever: feverBeatsLeft > 0,
+      pan: bestEnemy.lane * 0.25
     });
+
+    const hitX = cx + bestEnemy.lane * MICRO_STAGGER_PX;
 
     if (combo > 0 && combo % 25 === 0 && shields < MAX_SHIELDS) {
       shields += 1;
-      juice.spawnPopup(cx, strikeY - 72, '+1 SHIELD!', '#00f5d4', 0.95);
+      juice.spawnPopup(cx, strikeY - 72, '+1 SHIELD', '#00f0ff', 0.95);
     }
 
     if (feverBeatsLeft <= 0) {
@@ -661,17 +666,17 @@ function handleSlashInput(): void {
         feverCharge = 0;
         feverBeatsLeft = 16;
         audio.playCrash(audio.currentTime, 0.34);
-        juice.addFlash('#facc15', 0.42, 2.4);
+        juice.addFlash('#fde047', 0.35, 2.5);
         juice.spawnPsyBurst(
           cx,
           viewH * 0.5,
           6,
           Math.max(viewW, viewH) * 0.85,
-          '#facc15',
-          '#ff2e93',
+          '#fde047',
+          '#ff2a5f',
           0.35
         );
-        juice.spawnPopup(cx, viewH * 0.44, 'FEVER OVERDRIVE!', '#facc15', 1.35, '2X SCORE', '#facc15');
+        juice.spawnPopup(cx, viewH * 0.44, 'FEVER OVERDRIVE', '#fde047', 1.35, '2X SCORE', '#fde047');
       }
     }
 
@@ -684,25 +689,25 @@ function handleSlashInput(): void {
     const msText = formatMsText(bestSignedMs);
     const dirLabel = bestSignedMs < 0 ? 'EARLY' : 'LATE';
     const noteAccent =
-      bestEnemy.kind === 'twin' ? '#00f5d4' : bestEnemy.kind === 'drone' ? '#ff3366' : '#fde047';
+      bestEnemy.kind === 'twin' ? '#00f0ff' : bestEnemy.kind === 'drone' ? '#ff2a5f' : '#fde047';
 
     if (isDrop) {
       const tierColor = '#fde047';
       recentTimings.push({ signedMs: bestSignedMs, color: tierColor, age: 0 });
       lastPrecisionHit = {
         msText,
-        tierText: '💥 CLUB DROP!!',
+        tierText: 'CLUB DROP',
         color: tierColor,
         glow: stage.primary,
         popAnim: 1
       };
 
-      juice.addHitstop(48);
-      juice.addShake(20, 280, 0, 1);
-      juice.addChromatic(1.6);
-      juice.addFlash('#ffffff', 0.42, 3.8);
+      juice.addHitstop(46);
+      juice.addShake(20, 260, 0, 1);
+      juice.addChromatic(1.5);
+      juice.addFlash('#ffffff', 0.38, 3.8);
       juice.spawnPsyBurst(
-        cx,
+        hitX,
         strikeY,
         8,
         Math.max(viewW, viewH) * 0.72,
@@ -710,22 +715,22 @@ function handleSlashInput(): void {
         stage.primary,
         clock.getBeat(getSyncedAudioTime())
       );
-      juice.spawnRing(cx, strikeY, 240, '#fde047', 7, 0.46);
-      juice.spawnRing(cx, strikeY, 170, stage.primary, 5, 0.36);
-      juice.spawnBurst(cx, strikeY, 24, ['#fde047', stage.primary, '#ff2e93', '#ffffff'], {
+      juice.spawnRing(hitX, strikeY, 240, '#fde047', 6, 0.46);
+      juice.spawnRing(hitX, strikeY, 170, stage.primary, 4, 0.36);
+      juice.spawnBurst(hitX, strikeY, 24, ['#fde047', stage.primary, '#00f0ff', '#ffffff'], {
         speed: 540,
-        size: 8,
-        shape: 'star',
-        gravity: 160,
-        life: 0.56
+        size: 7.5,
+        shape: 'shard',
+        gravity: 150,
+        life: 0.54
       });
       juice.spawnPopup(
         cx,
         strikeY - 38,
-        '💥 CLUB DROP!!',
+        'CLUB DROP',
         '#fde047',
-        1.45,
-        `${msText} · +${Math.round(basePts * mult)}!`,
+        1.42,
+        `${msText} · +${Math.round(basePts * mult)}`,
         stage.primary
       );
       juice.vibrate([28, 16, 36]);
@@ -734,114 +739,106 @@ function handleSlashInput(): void {
       recentTimings.push({ signedMs: bestSignedMs, color: tierColor, age: 0 });
       lastPrecisionHit = {
         msText,
-        tierText: Math.round(bestSignedMs) === 0 ? '⚡ PERFECT 0ms!!' : '⚡ ZERO SYNC!',
+        tierText: Math.round(bestSignedMs) === 0 ? 'ZERO 0ms' : 'ZERO SYNC',
         color: tierColor,
         glow: tierColor,
         popAnim: 1
       };
 
-      juice.addHitstop(isHeavy ? 44 : 34);
-      juice.addShake(isHeavy ? 17 : 13, 210, 0, 1);
-      juice.addChromatic(1.35);
-      juice.addFlash('#fde047', 0.28, 5.0);
+      juice.addHitstop(isHeavy ? 42 : 30);
+      juice.addShake(isHeavy ? 16 : 12, 200, 0, 1);
+      juice.addChromatic(1.25);
+      juice.addFlash('#fde047', 0.24, 5.0);
       juice.spawnPsyBurst(
-        cx,
+        hitX,
         strikeY,
         isHeavy ? 6 : 4,
-        isHeavy ? 320 : 250,
+        isHeavy ? 310 : 240,
         '#fde047',
         noteAccent,
         clock.getBeat(getSyncedAudioTime())
       );
-      juice.spawnRing(cx, strikeY, 175, '#fde047', 6, 0.38);
-      juice.spawnRing(cx, strikeY, 130, '#ffffff', 4, 0.32);
-      juice.spawnRing(cx, strikeY, 90, noteAccent, 4, 0.26);
-      juice.spawnBurst(cx, strikeY, 16, ['#fde047', '#ffffff', noteAccent], {
+      juice.spawnRing(hitX, strikeY, 170, '#fde047', 5, 0.36);
+      juice.spawnRing(hitX, strikeY, 120, '#ffffff', 3, 0.3);
+      juice.spawnBurst(hitX, strikeY, 16, ['#fde047', '#ffffff', noteAccent], {
         speed: 480,
-        size: 7.5,
-        shape: 'star',
+        size: 6.5,
+        shape: 'shard',
         gravity: 160,
-        life: 0.48
+        life: 0.44
       });
-      juice.spawnBurst(cx, strikeY, 12, [noteAccent, stage.secondary, '#ffffff'], {
+      juice.spawnBurst(hitX, strikeY, 12, [noteAccent, stage.secondary, '#ffffff'], {
         speed: 520,
-        size: 5,
+        size: 4.5,
         shape: 'spark',
         gravity: 220
       });
       juice.spawnPopup(
         cx,
         strikeY - 34,
-        Math.round(bestSignedMs) === 0 ? '⚡ PERFECT 0ms!!' : '⚡ ZERO SYNC!',
+        Math.round(bestSignedMs) === 0 ? 'ZERO 0ms' : 'ZERO SYNC',
         '#fde047',
-        1.34,
-        `${msText} · BULLSEYE!`,
+        1.32,
+        msText,
         '#fde047'
       );
       juice.vibrate([20, 18, 28]);
     } else if (isCritical) {
-      const tierColor = '#00f5d4';
+      const tierColor = '#00f0ff';
       recentTimings.push({ signedMs: bestSignedMs, color: tierColor, age: 0 });
       lastPrecisionHit = {
         msText,
-        tierText: '🔥 CRITICAL!',
+        tierText: 'CRITICAL',
         color: tierColor,
         glow: noteAccent,
         popAnim: 1
       };
 
-      juice.addHitstop(isHeavy ? 36 : 24);
-      juice.addShake(isHeavy ? 13 : 9.5, 175, 0, 1);
-      juice.addChromatic(0.9);
-      juice.addFlash(noteAccent, 0.16, 5.4);
+      juice.addHitstop(isHeavy ? 34 : 22);
+      juice.addShake(isHeavy ? 12 : 9, 165, 0, 1);
+      juice.addChromatic(0.85);
+      juice.addFlash(noteAccent, 0.14, 5.4);
       if (isHeavy) {
-        juice.spawnPsyBurst(cx, strikeY, 4, 240, noteAccent, stage.secondary, 0.3);
+        juice.spawnPsyBurst(hitX, strikeY, 4, 230, noteAccent, stage.secondary, 0.3);
       } else {
-        juice.spawnBeam(cx, strikeY, -0.35 * heroSlashDir, 220, 12, noteAccent, 0.25);
+        juice.spawnBeam(hitX, strikeY, -0.35 * heroSlashDir, 220, 10, noteAccent, 0.24);
       }
-      juice.spawnRing(cx, strikeY, 145, noteAccent, 5, 0.34);
-      juice.spawnRing(cx, strikeY, 100, '#ffffff', 3, 0.28);
-      juice.spawnBurst(cx, strikeY, 10, [noteAccent, '#ffffff'], {
+      juice.spawnRing(hitX, strikeY, 140, noteAccent, 4, 0.32);
+      juice.spawnBurst(hitX, strikeY, 12, [noteAccent, '#ffffff'], {
         speed: 390,
-        size: 6,
-        shape: 'star',
+        size: 5.5,
+        shape: 'shard',
         gravity: 190
       });
-      juice.spawnBurst(cx, strikeY, 10, [stage.secondary, '#ffffff'], {
-        speed: 360,
-        size: 5,
-        shape: 'spark',
-        gravity: 220
-      });
-      juice.spawnPopup(cx, strikeY - 28, '🔥 CRITICAL!', '#00f5d4', 1.16, msText, noteAccent);
+      juice.spawnPopup(cx, strikeY - 28, 'CRITICAL', '#00f0ff', 1.15, msText, noteAccent);
       juice.vibrate(20);
     } else if (isPerfect) {
-      const tierColor = '#ffffff';
+      const tierColor = '#f8fafc';
       recentTimings.push({ signedMs: bestSignedMs, color: tierColor, age: 0 });
       lastPrecisionHit = {
         msText,
-        tierText: 'PERFECT!',
+        tierText: isHeavy ? 'HEAVY PERFECT' : 'PERFECT',
         color: tierColor,
         glow: noteAccent,
         popAnim: 1
       };
 
-      juice.addHitstop(isHeavy ? 26 : 14);
+      juice.addHitstop(isHeavy ? 24 : 14);
       juice.addShake(7.5, 140, 0, 0.8);
       if (isHeavy) {
-        juice.spawnPsyBurst(cx, strikeY, 4, 210, '#fde047', noteAccent, 0.2);
+        juice.spawnPsyBurst(hitX, strikeY, 4, 200, '#fde047', noteAccent, 0.2);
       }
-      juice.spawnRing(cx, strikeY, 105, noteAccent, 4, 0.3);
-      juice.spawnBurst(cx, strikeY, 14, [noteAccent, stage.secondary, '#ffffff'], {
+      juice.spawnRing(hitX, strikeY, 102, noteAccent, 3.5, 0.28);
+      juice.spawnBurst(hitX, strikeY, 12, [noteAccent, stage.secondary, '#ffffff'], {
         speed: 320,
-        size: 5,
+        size: 4.5,
         gravity: 230
       });
       juice.spawnPopup(
         cx,
         strikeY - 24,
-        isHeavy ? 'HEAVY PERFECT!' : 'PERFECT!',
-        '#ffffff',
+        isHeavy ? 'HEAVY PERFECT' : 'PERFECT',
+        '#f8fafc',
         1.02,
         `${msText} ${dirLabel}`
       );
@@ -858,10 +855,10 @@ function handleSlashInput(): void {
       };
 
       juice.addShake(4.5, 100, 0, 0.5);
-      juice.spawnRing(cx, strikeY, 82, stage.secondary, 3, 0.25);
-      juice.spawnBurst(cx, strikeY, 9, [stage.secondary, '#ffffff'], {
-        speed: 230,
-        size: 4
+      juice.spawnRing(hitX, strikeY, 80, stage.secondary, 2.5, 0.24);
+      juice.spawnBurst(hitX, strikeY, 8, [stage.secondary, '#ffffff'], {
+        speed: 220,
+        size: 3.5
       });
       juice.spawnPopup(cx, strikeY - 20, 'GREAT', stage.secondary, 0.92, `${msText} ${dirLabel}`);
       juice.vibrate(9);
@@ -884,10 +881,10 @@ function handleSlashInput(): void {
       dropEnergy = Math.max(0.35, dropEnergy - 0.18);
       audio.playRhythmMissSfx('early');
       juice.addShake(7, 130, 0, 1);
-      juice.spawnPopup(cx, strikeY - 28, 'EARLY!', '#fb923c', 0.92, formatMsText(signedMs));
+      juice.spawnPopup(cx, strikeY - 28, 'EARLY', '#fb923c', 0.92, formatMsText(signedMs));
       lastPrecisionHit = {
         msText: formatMsText(signedMs),
-        tierText: 'EARLY!',
+        tierText: 'EARLY',
         color: '#fb923c',
         glow: '#fb923c',
         popAnim: 1
@@ -908,10 +905,10 @@ function handleMissedEnemy(enemy: ActiveEnemy): void {
   shields = Math.max(0, shields - 1);
   audio.playRhythmMissSfx('miss');
   juice.addShake(15, 240, 0, 1);
-  juice.addFlash('#ef4444', 0.34, 3.2);
+  juice.addFlash('#ff2a5f', 0.3, 3.2);
   juice.addChromatic(1.1);
   const { cx, strikeY } = getRailGeometry();
-  juice.spawnPopup(cx, strikeY - 22, 'MISS!', '#fb7185', 1.05);
+  juice.spawnPopup(cx, strikeY - 22, 'MISS', '#fb7185', 1.05);
   juice.vibrate([35, 30, 35]);
   updateHud();
 
@@ -953,10 +950,10 @@ function finalizeRunResult(): void {
 
   const acc = getAccuracyPct();
   resStatsEl.innerHTML = `
-    <div class="stat-pill"><span>${t('최대 콤보', 'MAX COMBO')}</span><strong>${maxCombo}</strong></div>
-    <div class="stat-pill"><span>${t('0ms 싱크', 'ZERO SYNC')}</span><strong>${zeroSyncCount}</strong></div>
-    <div class="stat-pill"><span>${t('스테이지 / BPM', 'STAGE / BPM')}</span><strong>S${stageReached} · ${maxBpmReached}</strong></div>
-    <div class="stat-pill"><span>${t('정확도', 'ACCURACY')}</span><strong>${acc}%</strong></div>
+    <div class="stat-pill"><span>${t('MAX COMBO', 'MAX COMBO')}</span><strong>${maxCombo}</strong></div>
+    <div class="stat-pill"><span>${t('ZERO SYNC', 'ZERO SYNC')}</span><strong>${zeroSyncCount}</strong></div>
+    <div class="stat-pill"><span>${t('STAGE / BPM', 'STAGE / BPM')}</span><strong>S${stageReached} · ${maxBpmReached}</strong></div>
+    <div class="stat-pill"><span>${t('ACCURACY', 'ACCURACY')}</span><strong>${acc}%</strong></div>
   `;
 
   setOverlayVisibility();
@@ -980,7 +977,7 @@ function drawWorld(simDt: number): void {
 
   if (phase === 'playing' && wholeBeat !== prevWholeBeatForVisuals) {
     prevWholeBeatForVisuals = wholeBeat;
-    kickPulse = isPreDropVacuum ? 0.25 : 1;
+    kickPulse = isPreDropVacuum ? 0.18 : 1;
     if (feverBeatsLeft > 0) {
       feverBeatsLeft = Math.max(0, feverBeatsLeft - 1);
       updateHud();
@@ -988,7 +985,7 @@ function drawWorld(simDt: number): void {
   }
   kickPulse = Math.max(0, kickPulse - simDt * 4.5);
   railFlash = Math.max(0, railFlash - simDt * 5.8);
-  heroSlashAnim = Math.max(0, heroSlashAnim - simDt * 5.4);
+  heroSlashAnim = Math.max(0, heroSlashAnim - simDt * 6.2);
   starSeed += simDt * (clock.getBpm() / 120);
 
   for (let i = 0; i < recentTimings.length; i++) {
@@ -1005,7 +1002,7 @@ function drawWorld(simDt: number): void {
     }
   }
 
-  // Sky / backdrop gradient
+  // Pitch-black minimalist architectural void background
   const bg = ctx.createLinearGradient(0, 0, 0, viewH);
   bg.addColorStop(0, stage.bgTop);
   bg.addColorStop(1, stage.bgBottom);
@@ -1015,67 +1012,49 @@ function drawWorld(simDt: number): void {
   const shake = juice.getShakeOffset();
   const { cx, trackTopY, strikeY, railHalfW } = getRailGeometry();
   const hy = viewH * 0.25;
-  const camZoom = 1 + kickPulse * (0.014 + Math.min(0.022, combo * 0.0004));
+  const camZoom = 1 + kickPulse * (0.012 + Math.min(0.018, combo * 0.0003));
 
-  // 1) Backdrop & horizon halo ONLY inside camZoom so note geometry & strikeY stay 100% locked!
+  // 1) Minimalist architectural environment inside gentle backdrop zoom
   ctx.save();
   ctx.translate(shake.x + cx, shake.y + hy);
   ctx.scale(camZoom, camZoom);
   ctx.translate(-cx, -hy);
-
-  drawStageBackdrop(stage, cx, hy, beatPhase);
-
-  const haloR = Math.min(viewW, viewH) * 0.14 * (1 + kickPulse * 0.22);
-  const haloGrad = ctx.createRadialGradient(cx, hy, haloR * 0.1, cx, hy, haloR * 1.65);
-  haloGrad.addColorStop(0, stage.primary);
-  haloGrad.addColorStop(0.55, `${stage.secondary}88`);
-  haloGrad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = haloGrad;
-  ctx.beginPath();
-  ctx.arc(cx, hy, haloR * 1.65, 0, Math.PI * 2);
-  ctx.fill();
+  drawStageBackdrop(stage, cx, hy, beatPhase, wholeBeat, isPreDropVacuum);
   ctx.restore();
 
-  // 2) Rock-Solid Constant-Velocity Rhythm Rail & Receptor
+  // 2) Obsidian Constant-Velocity Rhythm Rail & Twin-Saber Reticle (100% locked!)
   ctx.save();
   ctx.translate(shake.x, shake.y);
 
   if (isPreDropVacuum) {
     ctx.save();
-    ctx.fillStyle = 'rgba(4, 6, 16, 0.48)';
+    ctx.fillStyle = 'rgba(4, 5, 8, 0.56)';
     ctx.fillRect(0, 0, viewW, viewH);
     ctx.restore();
   }
 
-  // Side Equalizer Wings flanking the Rhythm Rail
-  if ((combo >= 8 || feverBeatsLeft > 0) && !isPreDropVacuum) {
-    drawRailEqualizerWings(cx, trackTopY, strikeY, railHalfW, stage, beatPhase);
-  }
+  const railColor = isPreDropVacuum ? '#fde047' : feverBeatsLeft > 0 ? '#fde047' : stage.primary;
 
-  const railColor = isPreDropVacuum ? '#fde047' : feverBeatsLeft > 0 ? '#facc15' : stage.primary;
-
-  // Rail glass surface & double neon frame
+  // Obsidian rail lane + subtle center guide + razor-thin 1.5px glowing side rails
   ctx.save();
   const railGrad = ctx.createLinearGradient(0, trackTopY, 0, viewH);
-  railGrad.addColorStop(0, 'rgba(6, 10, 26, 0.32)');
-  railGrad.addColorStop(0.18, 'rgba(6, 10, 26, 0.84)');
-  railGrad.addColorStop(1, 'rgba(6, 10, 26, 0.92)');
+  railGrad.addColorStop(0, 'rgba(4, 5, 10, 0.55)');
+  railGrad.addColorStop(0.14, 'rgba(4, 5, 10, 0.94)');
+  railGrad.addColorStop(1, 'rgba(4, 5, 10, 0.98)');
   ctx.fillStyle = railGrad;
   ctx.fillRect(cx - railHalfW, trackTopY, railHalfW * 2, viewH - trackTopY);
 
-  // Subtle center spine guide
-  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(248, 250, 252, 0.08)';
+  ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(cx, trackTopY);
   ctx.lineTo(cx, strikeY);
   ctx.stroke();
 
-  // Left & Right Neon Rails
   ctx.shadowColor = railColor;
-  ctx.shadowBlur = 14;
+  ctx.shadowBlur = 10;
   ctx.strokeStyle = railColor;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(cx - railHalfW, trackTopY);
   ctx.lineTo(cx - railHalfW, viewH);
@@ -1084,7 +1063,7 @@ function drawWorld(simDt: number): void {
   ctx.stroke();
   ctx.restore();
 
-  // Constant-speed Beat & Half-Beat Grid Markers
+  // Beat, 8th, and 16th Subdivision Grid Markers
   const startBeatBar = Math.floor(liveBeat);
   const endBeatBar = Math.ceil(liveBeat + LEAD_BEATS);
   for (let b = startBeatBar; b <= endBeatBar; b++) {
@@ -1093,74 +1072,90 @@ function drawWorld(simDt: number): void {
       const y = getNoteScreenY(progress);
       const isMeasureStart =
         b >= RUN_START_COUNTIN_BEATS && (b - RUN_START_COUNTIN_BEATS) % 4 === 0;
-      ctx.strokeStyle = isMeasureStart ? `${stage.primary}bb` : 'rgba(255,255,255,0.18)';
-      ctx.lineWidth = isMeasureStart ? 2.5 : 1.2;
+      ctx.strokeStyle = isMeasureStart ? `${stage.primary}aa` : 'rgba(248, 250, 252, 0.14)';
+      ctx.lineWidth = isMeasureStart ? 2 : 1;
       ctx.beginPath();
-      ctx.moveTo(cx - railHalfW + 4, y);
-      ctx.lineTo(cx + railHalfW - 4, y);
+      ctx.moveTo(cx - railHalfW + 3, y);
+      ctx.lineTo(cx + railHalfW - 3, y);
       ctx.stroke();
     }
 
-    // Half-beat (0.5) edge tick marks for instant 8th-note visual grouping
-    const progressHalf = 1 - (b + 0.5 - liveBeat) / LEAD_BEATS;
-    if (progressHalf >= 0.04 && progressHalf <= 1.1) {
-      const yHalf = getNoteScreenY(progressHalf);
-      ctx.strokeStyle = `${stage.secondary}77`;
+    // 0.5 beat 8px inner ticks
+    const pHalf = 1 - (b + 0.5 - liveBeat) / LEAD_BEATS;
+    if (pHalf >= 0.04 && pHalf <= 1.1) {
+      const yHalf = getNoteScreenY(pHalf);
+      ctx.strokeStyle = `${stage.secondary}88`;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(cx - railHalfW + 2, yHalf);
-      ctx.lineTo(cx - railHalfW + 14, yHalf);
-      ctx.moveTo(cx + railHalfW - 14, yHalf);
+      ctx.lineTo(cx - railHalfW + 10, yHalf);
+      ctx.moveTo(cx + railHalfW - 10, yHalf);
       ctx.lineTo(cx + railHalfW - 2, yHalf);
       ctx.stroke();
     }
+
+    // 0.25 & 0.75 micro-ticks (4px) for reading 16th & Tresillo bursts cleanly
+    for (const q of [0.25, 0.75]) {
+      const pq = 1 - (b + q - liveBeat) / LEAD_BEATS;
+      if (pq >= 0.04 && pq <= 1.1) {
+        const yq = getNoteScreenY(pq);
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.25)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx - railHalfW + 2, yq);
+        ctx.lineTo(cx - railHalfW + 6, yq);
+        ctx.moveTo(cx + railHalfW - 6, yq);
+        ctx.lineTo(cx + railHalfW - 2, yq);
+        ctx.stroke();
+      }
+    }
   }
 
-  // Rock-Solid Judge Line & Centered Circular Metronome Receptor
-  const receptorColor = feverBeatsLeft > 0 ? '#facc15' : stage.primary;
+  // Rock-Solid 4096 / Beat Saber Geometric Judge Reticle at (cx, strikeY)
+  const receptorColor = feverBeatsLeft > 0 ? '#fde047' : stage.primary;
   ctx.save();
   ctx.strokeStyle = railFlash > 0.12 ? '#ffffff' : `${receptorColor}dd`;
-  ctx.lineWidth = 4 + railFlash * 4;
+  ctx.lineWidth = 2 + railFlash * 3;
   ctx.shadowColor = receptorColor;
-  ctx.shadowBlur = 12 + railFlash * 10;
+  ctx.shadowBlur = 10 + railFlash * 10;
   ctx.beginPath();
   ctx.moveTo(cx - railHalfW, strikeY);
   ctx.lineTo(cx + railHalfW, strikeY);
   ctx.stroke();
   ctx.restore();
 
-  // Metronome Contracting Outer Pulse Ring (flashes bright white at beat 0!)
-  const metroR = 32 + (1 - beatPhase) * 18;
+  // Beat-contracting outer diamond crosshair
+  const diamondSize = 24 + (1 - beatPhase) * 12;
   ctx.save();
-  ctx.strokeStyle = beatPhase < 0.14 ? '#ffffff' : `${receptorColor}66`;
-  ctx.lineWidth = beatPhase < 0.14 ? 3 : 1.5;
-  ctx.beginPath();
-  ctx.arc(cx, strikeY, metroR, 0, Math.PI * 2);
-  ctx.stroke();
+  ctx.translate(cx, strikeY);
+  ctx.rotate(Math.PI / 4);
+  ctx.strokeStyle = beatPhase < 0.14 ? '#ffffff' : `${receptorColor}55`;
+  ctx.lineWidth = beatPhase < 0.14 ? 2 : 1.2;
+  ctx.strokeRect(-diamondSize, -diamondSize, diamondSize * 2, diamondSize * 2);
   ctx.restore();
 
-  // Drum Receptor Core
-  const recR = 32 + railFlash * 7;
+  // Inner circular receptor reticle
+  const recR = 28 + railFlash * 5;
   ctx.save();
-  ctx.fillStyle = railFlash > 0.08 ? `${receptorColor}55` : 'rgba(8, 12, 28, 0.72)';
+  ctx.fillStyle = railFlash > 0.08 ? `${receptorColor}38` : 'rgba(4, 5, 10, 0.8)';
   ctx.beginPath();
   ctx.arc(cx, strikeY, recR, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.strokeStyle = railFlash > 0.1 ? '#ffffff' : receptorColor;
-  ctx.lineWidth = railFlash > 0.1 ? 4.5 : 3;
+  ctx.lineWidth = railFlash > 0.1 ? 3.5 : 2;
   ctx.beginPath();
   ctx.arc(cx, strikeY, recR, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
-  ctx.arc(cx, strikeY, 14, 0, Math.PI * 2);
+  ctx.arc(cx, strikeY, 10, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
 
-  // Glowing Vertical Plasma Energy Beam connecting rapid 0.5-beat note bursts
+  // Vector Motion Trails connecting rapid <= 0.55-beat note bursts
   const visible = enemies
     .filter((e) => !e.resolved)
     .sort((a, b) => a.targetBeat - b.targetBeat);
@@ -1177,34 +1172,37 @@ function drawWorld(simDt: number): void {
       const progA = 1 - (a.targetBeat - liveBeat) / a.leadBeats;
       const progB = 1 - (b.targetBeat - liveBeat) / b.leadBeats;
       if (progA < -0.02 || progB > 1.2) continue;
+      const xA = cx + a.lane * MICRO_STAGGER_PX;
       const yA = getNoteScreenY(Math.max(0, progA));
+      const xB = cx + b.lane * MICRO_STAGGER_PX;
       const yB = getNoteScreenY(Math.max(0, progB));
 
       ctx.strokeStyle = stage.secondary;
-      ctx.globalAlpha = 0.6;
-      ctx.lineWidth = 10;
+      ctx.globalAlpha = 0.52;
+      ctx.lineWidth = 7;
       ctx.beginPath();
-      ctx.moveTo(cx, yA);
-      ctx.lineTo(cx, yB);
+      ctx.moveTo(xA, yA);
+      ctx.lineTo(xB, yB);
       ctx.stroke();
 
       ctx.strokeStyle = '#ffffff';
-      ctx.globalAlpha = 0.9;
-      ctx.lineWidth = 3;
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.moveTo(cx, yA);
-      ctx.lineTo(cx, yB);
+      ctx.moveTo(xA, yA);
+      ctx.lineTo(xB, yB);
       ctx.stroke();
     }
     ctx.restore();
   }
 
-  // Approaching Taiko x Cyber Targets (constant velocity, scale = 1.0, back-to-front)
+  // High-Contrast Vector Notes (constant velocity, micro-staggered ±18px)
   for (let i = visible.length - 1; i >= 0; i--) {
     const e = visible[i];
     const progress = 1 - (e.targetBeat - liveBeat) / e.leadBeats;
     if (progress < -0.04 || progress > 1.25) continue;
 
+    const noteX = cx + e.lane * MICRO_STAGGER_PX;
     const y = getNoteScreenY(progress);
     const enterAlpha = progress < 0.14 ? Math.max(0, (progress + 0.04) / 0.18) : 1;
     const isDrop = e.kind === 'drop';
@@ -1215,123 +1213,158 @@ function drawWorld(simDt: number): void {
     ctx.globalAlpha = enterAlpha;
 
     if (isDrop) {
-      // Full-rail DROP SLAM BAR
-      ctx.fillStyle = 'rgba(253, 224, 71, 0.28)';
-      ctx.fillRect(cx - railHalfW + 4, y - 8, railHalfW * 2 - 8, 16);
+      // Full-Rail Stark White + Accent DROP GATE BAR
+      const w = railHalfW * 1.96;
+      const h = 24;
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+      ctx.fillRect(cx - w / 2, y - h / 2, w, h);
       ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(cx - w / 2, y - h / 2, w, h);
+
+      // Center expanding diamond core
+      ctx.translate(cx, y);
+      ctx.rotate(liveBeat * 1.2);
+      ctx.fillStyle = '#ff2a5f';
+      ctx.strokeStyle = '#040508';
+      ctx.lineWidth = 2.5;
+      const d = 16;
       ctx.beginPath();
-      ctx.moveTo(cx - railHalfW + 2, y);
-      ctx.lineTo(cx + railHalfW - 2, y);
+      ctx.moveTo(0, -d);
+      ctx.lineTo(d, 0);
+      ctx.lineTo(0, d);
+      ctx.lineTo(-d, 0);
+      ctx.closePath();
+      ctx.fill();
       ctx.stroke();
-    } else if (isHeavy) {
-      // Wide gold wing-bars for DAI-DON heavy hits
-      const wingHalf = railHalfW * 0.82;
-      ctx.fillStyle = 'rgba(250, 204, 21, 0.34)';
-      ctx.fillRect(cx - wingHalf, y - 5, wingHalf * 2, 10);
-      ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(cx - wingHalf, y - 5, wingHalf * 2, 10);
+      ctx.restore();
+      continue;
     }
 
-    const r = isDrop ? 40 : isHeavy ? 34 : isTwin ? 23 : 27;
-    const color = isDrop
-      ? '#fde047'
-      : isHeavy
-        ? '#facc15'
-        : isTwin
-          ? '#00f5d4'
-          : '#ff3366';
+    if (isHeavy) {
+      // Architectural Gold-White X-SLASH Energy Capsule Bar
+      const w = railHalfW * 1.72;
+      const h = 18;
+      ctx.fillStyle = 'rgba(253, 224, 71, 0.28)';
+      ctx.fillRect(cx - w / 2, y - h / 2, w, h);
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(cx - w / 2, y - h / 2, w, h);
 
-    // Approach guide ring when within 1.5 beats
-    const beatsAway = Math.max(0, e.targetBeat - liveBeat);
-    if (beatsAway <= 1.5) {
-      const approachScale = 1 + beatsAway * 0.72;
-      ctx.strokeStyle = color;
-      ctx.globalAlpha = enterAlpha * Math.max(0.28, 1 - beatsAway * 0.45);
-      ctx.lineWidth = isDrop ? 4 : 2.5;
+      // Inner chevrons
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(cx, y, r * approachScale, 0, Math.PI * 2);
+      ctx.moveTo(cx - w * 0.34, y - 5);
+      ctx.lineTo(cx - w * 0.26, y);
+      ctx.lineTo(cx - w * 0.34, y + 5);
+      ctx.moveTo(cx + w * 0.34, y - 5);
+      ctx.lineTo(cx + w * 0.26, y);
+      ctx.lineTo(cx + w * 0.34, y + 5);
+      ctx.stroke();
+
+      // Central gold diamond core
+      ctx.translate(cx, y);
+      ctx.fillStyle = '#fde047';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -14);
+      ctx.lineTo(14, 0);
+      ctx.lineTo(0, 14);
+      ctx.lineTo(-14, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+
+    const r = isTwin ? 20 : 24;
+    const color = isTwin ? '#00f0ff' : '#ff2a5f';
+
+    // Subtle geometric approach frame when within 1.4 beats
+    const beatsAway = Math.max(0, e.targetBeat - liveBeat);
+    if (beatsAway <= 1.4) {
+      const approachScale = 1 + beatsAway * 0.65;
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = enterAlpha * Math.max(0.24, 1 - beatsAway * 0.45);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (isTwin) {
+        const ad = r * approachScale;
+        ctx.moveTo(noteX, y - ad);
+        ctx.lineTo(noteX + ad, y);
+        ctx.lineTo(noteX, y + ad);
+        ctx.lineTo(noteX - ad, y);
+        ctx.closePath();
+      } else {
+        ctx.arc(noteX, y, r * approachScale, 0, Math.PI * 2);
+      }
       ctx.stroke();
     }
 
     ctx.globalAlpha = enterAlpha;
-    ctx.translate(cx, y);
+    ctx.translate(noteX, y);
     ctx.fillStyle = color;
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = isDrop ? 3.8 : 3;
+    ctx.lineWidth = 2.5;
 
-    if (isDrop) {
-      ctx.rotate(liveBeat * 0.9);
+    if (isTwin) {
+      // Ice-Cyan KA Rotated Diamond + white center spark
       ctx.beginPath();
-      for (let k = 0; k < 16; k++) {
-        const ang = (Math.PI * 2 * k) / 16;
-        const rad = k % 2 === 0 ? r * 1.1 : r * 0.56;
-        const px = Math.cos(ang) * rad;
-        const py = Math.sin(ang) * rad;
-        if (k === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
+      ctx.moveTo(0, -r);
+      ctx.lineTo(r, 0);
+      ctx.lineTo(0, r);
+      ctx.lineTo(-r, 0);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#ff2e93';
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (isHeavy) {
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = '#070914';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (isTwin) {
-      // Electric Cyan KA Diamond + inner spark
-      ctx.beginPath();
-      ctx.moveTo(0, -r * 1.12);
-      ctx.lineTo(r * 1.05, 0);
-      ctx.lineTo(0, r * 1.12);
-      ctx.lineTo(-r * 1.05, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+      ctx.arc(0, 0, 4, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // Neon Crimson DON Circle + tactile inner drum ring
+      // Crimson DON Ring-Disc + dark center + white chevron
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(7, 9, 20, 0.85)';
-      ctx.lineWidth = 4;
+
+      ctx.fillStyle = '#040508';
       ctx.beginPath();
-      ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+      ctx.arc(0, 0, 9, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-4, -2);
+      ctx.lineTo(0, 3);
+      ctx.lineTo(4, -2);
       ctx.stroke();
     }
     ctx.restore();
   }
 
-  // Audio-Visual Count-In & Pre-Drop Countdown Callouts
+  // Twin-Saber Light-Blade Slash Arc across the Receptor
+  drawSaberSlash(cx, strikeY, stage);
+
+  // Clean Typographic Count-In & Pre-Drop Countdown Callouts
   if (phase === 'playing') {
     let calloutText = '';
     let calloutColor = stage.primary;
-    let calloutScale = 1 + kickPulse * 0.28;
+    let calloutScale = 1 + kickPulse * 0.24;
 
     if (liveBeat < RUN_START_COUNTIN_BEATS) {
-      calloutColor = wholeBeat === RUN_START_COUNTIN_BEATS - 1 ? '#fde047' : '#ffffff';
+      calloutColor = wholeBeat === RUN_START_COUNTIN_BEATS - 1 ? '#fde047' : '#f8fafc';
       calloutText =
-        wholeBeat <= 0 ? 'GET READY' : wholeBeat === 1 ? '3' : wholeBeat === 2 ? '2' : '1';
+        wholeBeat <= 0 ? 'READY' : wholeBeat === 1 ? '3' : wholeBeat === 2 ? '2' : '1';
     } else if (liveBeat < RUN_START_COUNTIN_BEATS + 0.65) {
-      calloutText = 'GO!!';
-      calloutColor = '#00f5d4';
-      calloutScale = 1.2 + (1 - (liveBeat - RUN_START_COUNTIN_BEATS) / 0.65) * 0.35;
+      calloutText = 'DROP';
+      calloutColor = '#00f0ff';
+      calloutScale = 1.2 + (1 - (liveBeat - RUN_START_COUNTIN_BEATS) / 0.65) * 0.3;
     } else if (localBeatNow === 28) {
       calloutText = 'DROP IN 3';
       calloutColor = '#fde047';
@@ -1340,9 +1373,9 @@ function drawWorld(simDt: number): void {
       calloutColor = '#fde047';
     } else if (localBeatNow === 30) {
       calloutText = 'DROP IN 1';
-      calloutColor = '#ff2e93';
+      calloutColor = '#ff2a5f';
     } else if (localBeatNow === 31) {
-      calloutText = t('⚡ VACUUM · BEAT 1에 쳐라!', '⚡ VACUUM · HIT THE DROP!');
+      calloutText = 'WAIT FOR DROP';
       calloutColor = '#fde047';
     }
 
@@ -1353,13 +1386,13 @@ function drawWorld(simDt: number): void {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font =
-        calloutText.length <= 4
-          ? '900 54px system-ui, -apple-system, sans-serif'
-          : '900 24px system-ui, -apple-system, sans-serif';
+        calloutText.length <= 2
+          ? `900 56px ${UI_FONT}`
+          : `900 22px ${UI_FONT}`;
       ctx.shadowColor = calloutColor;
-      ctx.shadowBlur = 20;
-      ctx.lineWidth = 6;
-      ctx.strokeStyle = 'rgba(5, 8, 22, 0.92)';
+      ctx.shadowBlur = 18;
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(4, 5, 8, 0.92)';
       ctx.strokeText(calloutText, 0, 0);
       ctx.fillStyle = calloutColor;
       ctx.fillText(calloutText, 0, 0);
@@ -1367,10 +1400,8 @@ function drawWorld(simDt: number): void {
     }
   }
 
-  drawHeroAndSlash(cx, strikeY + 48, stage, kickPulse);
-
   if (phase === 'playing') {
-    drawPrecisionMeter(cx, Math.min(viewH - 28, strikeY + 100));
+    drawPrecisionMeter(cx, Math.min(viewH - 28, strikeY + 76));
   }
 
   juice.drawWorldEffects(ctx);
@@ -1378,12 +1409,12 @@ function drawWorld(simDt: number): void {
 
   if (juice.chromaticPulse > 0.04) {
     ctx.save();
-    ctx.globalAlpha = Math.min(0.45, juice.chromaticPulse * 0.25);
-    ctx.strokeStyle = '#ff2e93';
-    ctx.lineWidth = 10;
+    ctx.globalAlpha = Math.min(0.42, juice.chromaticPulse * 0.24);
+    ctx.strokeStyle = '#ff2a5f';
+    ctx.lineWidth = 8;
     ctx.strokeRect(4, 4, viewW - 8, viewH - 8);
-    ctx.strokeStyle = '#00f5d4';
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#00f0ff';
+    ctx.lineWidth = 4;
     ctx.strokeRect(10, 10, viewW - 20, viewH - 20);
     ctx.restore();
   }
@@ -1391,48 +1422,24 @@ function drawWorld(simDt: number): void {
   juice.drawScreenFlash(ctx, viewW, viewH);
 }
 
-function drawRailEqualizerWings(
-  cx: number,
-  trackTopY: number,
-  strikeY: number,
-  railHalfW: number,
-  stage: StageThemeSpec,
-  beatPhase: number
-): void {
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  const count = 10;
-  for (let i = 0; i < count; i++) {
-    const frac = (i + 0.5) / count;
-    const y = trackTopY + (strikeY - trackTopY) * frac;
-    const energy = 0.3 + 0.7 * Math.abs(Math.sin(starSeed * 3.5 + i * 0.9 - beatPhase * Math.PI));
-    const len = 12 + 34 * energy;
-    ctx.fillStyle = i % 2 === 0 ? stage.primary : stage.secondary;
-    ctx.globalAlpha = 0.42 + 0.35 * kickPulse;
-    ctx.fillRect(cx - railHalfW - len - 8, y - 3, len, 6);
-    ctx.fillRect(cx + railHalfW + 8, y - 3, len, 6);
-  }
-  ctx.restore();
-}
-
 function drawPrecisionMeter(cx: number, barY: number): void {
-  const barW = Math.min(260, viewW * 0.72);
+  const barW = Math.min(240, viewW * 0.68);
   const halfW = barW / 2;
 
   ctx.save();
 
   if (lastPrecisionHit) {
-    const scale = 1 + lastPrecisionHit.popAnim * 0.48;
+    const scale = 1 + lastPrecisionHit.popAnim * 0.42;
     ctx.save();
     ctx.translate(cx, barY - 22);
     ctx.scale(scale, scale);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '900 18px "Courier New", monospace';
+    ctx.font = `800 16px ${MONO_FONT}`;
     ctx.shadowColor = lastPrecisionHit.glow;
-    ctx.shadowBlur = 12;
+    ctx.shadowBlur = 10;
     ctx.lineWidth = 4;
-    ctx.strokeStyle = 'rgba(5, 8, 22, 0.9)';
+    ctx.strokeStyle = 'rgba(4, 5, 8, 0.92)';
     const label = `${lastPrecisionHit.tierText}  ${lastPrecisionHit.msText}`;
     ctx.strokeText(label, 0, 0);
     ctx.fillStyle = lastPrecisionHit.color;
@@ -1440,19 +1447,19 @@ function drawPrecisionMeter(cx: number, barY: number): void {
     ctx.restore();
   }
 
-  ctx.fillStyle = 'rgba(8, 12, 28, 0.8)';
-  ctx.fillRect(cx - halfW, barY - 4, barW, 8);
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.1)';
+  ctx.fillRect(cx - halfW, barY - 2, barW, 4);
 
   const critHalf = (CRITICAL_MS / GREAT_MS) * halfW;
-  ctx.fillStyle = 'rgba(0, 245, 212, 0.28)';
-  ctx.fillRect(cx - critHalf, barY - 4, critHalf * 2, 8);
+  ctx.fillStyle = 'rgba(0, 240, 255, 0.32)';
+  ctx.fillRect(cx - critHalf, barY - 2, critHalf * 2, 4);
 
   const zeroHalf = (ZERO_SYNC_MS / GREAT_MS) * halfW;
-  ctx.fillStyle = 'rgba(253, 224, 71, 0.65)';
-  ctx.fillRect(cx - zeroHalf, barY - 5, zeroHalf * 2, 10);
+  ctx.fillStyle = 'rgba(253, 224, 71, 0.8)';
+  ctx.fillRect(cx - zeroHalf, barY - 3, zeroHalf * 2, 6);
 
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(cx - 1, barY - 8, 2, 16);
+  ctx.fillRect(cx - 1, barY - 6, 2, 12);
 
   for (let i = 0; i < recentTimings.length; i++) {
     const tr = recentTimings[i];
@@ -1462,178 +1469,195 @@ function drawPrecisionMeter(cx: number, barY: number): void {
     ctx.globalAlpha = alpha;
     ctx.fillStyle = tr.color;
     ctx.beginPath();
-    ctx.arc(px, barY, i === recentTimings.length - 1 ? 5 : 3.2, 0, Math.PI * 2);
+    ctx.arc(px, barY, i === recentTimings.length - 1 ? 4.5 : 2.8, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  ctx.globalAlpha = 0.65;
+  ctx.globalAlpha = 0.55;
   ctx.fillStyle = '#cbd5e1';
-  ctx.font = '700 10px system-ui, sans-serif';
+  ctx.font = `700 9px ${UI_FONT}`;
   ctx.textAlign = 'left';
-  ctx.fillText('EARLY', cx - halfW, barY + 13);
+  ctx.fillText('EARLY', cx - halfW, barY + 12);
   ctx.textAlign = 'center';
-  ctx.fillText('0ms', cx, barY + 13);
+  ctx.fillText('0ms', cx, barY + 12);
   ctx.textAlign = 'right';
-  ctx.fillText('LATE', cx + halfW, barY + 13);
+  ctx.fillText('LATE', cx + halfW, barY + 12);
 
   ctx.restore();
 }
 
+/**
+ * 5 sleek high-contrast environments inspired by Beat Saber, Bad Apple!!, 4096, and Rhythm Doctor.
+ */
 function drawStageBackdrop(
   stage: StageThemeSpec,
   cx: number,
   hy: number,
-  beatPhase: number
+  beatPhase: number,
+  wholeBeat: number,
+  isPreDropVacuum: boolean
 ): void {
   ctx.save();
-  const folds = stage.symmetryFolds;
   const maxSpan = Math.max(viewW, viewH);
 
-  if (stage.bgStyle === 'grid') {
-    ctx.strokeStyle = `${stage.secondary}3a`;
-    ctx.lineWidth = 1.5;
-    for (let i = -8; i <= 8; i++) {
+  if (stage.bgStyle === 'samurai_ecg') {
+    // 1) Rhythm Doctor ECG / Oscilloscope Heartbeat Void
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.04)';
+    ctx.lineWidth = 1;
+    const step = 64;
+    for (let x = cx % step; x < viewW; x += step) {
       ctx.beginPath();
-      ctx.moveTo(cx + i * 24, hy);
-      ctx.lineTo(cx + i * 190, viewH);
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, viewH);
       ctx.stroke();
     }
-  } else if (stage.bgStyle === 'rain') {
-    ctx.strokeStyle = `${stage.primary}55`;
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 40; i++) {
-      const rx = (i * 97 + starSeed * 40) % viewW;
-      const ry = (i * 151 + starSeed * 450) % viewH;
-      ctx.beginPath();
-      ctx.moveTo(rx, ry);
-      ctx.lineTo(rx - 8, ry + 36);
-      ctx.stroke();
+
+    const lineY = hy + 36;
+    const amp = isPreDropVacuum ? 2 : 16 + kickPulse * 48 + railFlash * 28;
+    const ecgColor = isPreDropVacuum ? '#ff2a5f' : stage.primary;
+
+    ctx.strokeStyle = `${ecgColor}aa`;
+    ctx.shadowColor = ecgColor;
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    const samples = 120;
+    for (let i = 0; i <= samples; i++) {
+      const u = i / samples;
+      const x = u * viewW;
+      const d = (u - 0.5) * 2;
+      const env = Math.exp(-d * d * 18);
+      const qrs =
+        Math.exp(-Math.pow((u - 0.5) * 22, 2)) * -1.1 +
+        Math.exp(-Math.pow((u - 0.515) * 32, 2)) * 1.45 -
+        Math.exp(-Math.pow((u - 0.48) * 28, 2)) * 0.45;
+      const wave = qrs * amp + Math.sin(u * 38 + starSeed * 6) * amp * 0.16 * env;
+      const y = lineY - wave;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
     }
-  } else if (stage.bgStyle === 'mandala') {
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.translate(cx, hy);
-    for (let ring = 0; ring < 3; ring++) {
-      const dir = ring % 2 === 0 ? 1 : -1;
-      const r = (95 + ring * 105) * (1 + kickPulse * 0.08);
-      ctx.save();
-      ctx.rotate(dir * starSeed * (0.28 + ring * 0.12));
-      ctx.strokeStyle = ring % 2 === 0 ? `${stage.primary}66` : `${stage.secondary}66`;
-      ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Pulsing red cursor during Pre-Drop Vacuum flatline
+    if (isPreDropVacuum) {
+      const curX = viewW * (0.2 + ((starSeed * 0.9) % 0.6));
+      ctx.fillStyle = '#ff2a5f';
       ctx.beginPath();
-      for (let i = 0; i < folds; i++) {
-        const a0 = (Math.PI * 2 * i) / folds;
-        const a1 = a0 + Math.PI / folds;
-        ctx.moveTo(Math.cos(a0) * r * 0.45, Math.sin(a0) * r * 0.45);
-        ctx.quadraticCurveTo(
-          Math.cos(a1) * r * 1.15,
-          Math.sin(a1) * r * 1.15,
-          Math.cos(a0 + (Math.PI * 2) / folds) * r * 0.45,
-          Math.sin(a0 + (Math.PI * 2) / folds) * r * 0.45
-        );
-      }
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-  } else if (stage.bgStyle === 'vortex') {
-    ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < 8; i++) {
-      const tNorm = (i / 8 + (1 - beatPhase) * 0.125) % 1;
-      const rad = 36 + tNorm * maxSpan * 0.72;
-      ctx.save();
-      ctx.translate(cx, hy);
-      ctx.rotate(starSeed * 0.42 + i * 0.28);
-      ctx.strokeStyle = i % 2 === 0 ? `${stage.primary}66` : `${stage.secondary}55`;
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      for (let k = 0; k < folds; k++) {
-        const ang = (Math.PI * 2 * k) / folds;
-        const px = Math.cos(ang) * rad;
-        const py = Math.sin(ang) * rad;
-        if (k === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.stroke();
-      ctx.restore();
-    }
-  } else if (stage.bgStyle === 'spores') {
-    ctx.globalCompositeOperation = 'lighter';
-    const pts: Array<{ x: number; y: number }> = [];
-    for (let i = 0; i < 20; i++) {
-      const ang = i * 2.399 + starSeed * (i % 2 === 0 ? 0.18 : -0.14);
-      const dist = 55 + ((i * 53) % (maxSpan * 0.55));
-      const x = cx + Math.cos(ang) * dist;
-      const y = hy + Math.sin(ang) * dist;
-      pts.push({ x, y });
-      ctx.fillStyle = i % 2 === 0 ? `${stage.primary}88` : `${stage.secondary}88`;
-      ctx.beginPath();
-      ctx.arc(x, y, 4 + kickPulse * 3.5, 0, Math.PI * 2);
+      ctx.arc(curX, lineY, 4.5, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.strokeStyle = `${stage.primary}38`;
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < pts.length - 1; i++) {
-      if (i % 3 !== 0) continue;
-      ctx.beginPath();
-      ctx.moveTo(pts[i].x, pts[i].y);
-      ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
-      ctx.stroke();
+  } else if (stage.bgStyle === 'monochrome_invert') {
+    // 2) Bad Apple!! Pure Black Void + Stark White Receding Frames + Outer Flash
+    const flashOn = (railFlash > 0.35 || kickPulse > 0.78) && !isPreDropVacuum;
+    if (flashOn) {
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.08)';
+      ctx.fillRect(0, 0, viewW, viewH);
     }
-  } else if (stage.bgStyle === 'kaleidoscope') {
+
+    const frameCount = 6;
+    for (let i = 0; i < frameCount; i++) {
+      const tNorm = (i / frameCount + (1 - beatPhase) * (1 / frameCount)) % 1;
+      const scale = 0.18 + tNorm * 1.05;
+      const fw = viewW * scale;
+      const fh = viewH * scale;
+      ctx.strokeStyle = `rgba(248, 250, 252, ${(0.08 + tNorm * 0.28).toFixed(2)})`;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(cx - fw / 2, viewH * 0.5 - fh / 2, fw, fh);
+    }
+  } else if (stage.bgStyle === 'saber_tunnel') {
+    // 3) Beat Saber Receding 3D Portal Diamond Tunnel + Side Laser Columns
     ctx.globalCompositeOperation = 'lighter';
-    ctx.translate(cx, hy);
-    ctx.rotate(starSeed * 0.35);
-    for (let i = 0; i < folds; i++) {
-      const ang = (Math.PI * 2 * i) / folds;
-      const rad = 140 + 180 * Math.abs(Math.sin(starSeed * 1.4 + i));
+    const gates = 7;
+    for (let i = 0; i < gates; i++) {
+      const tNorm = (i / gates + (1 - beatPhase) * (1 / gates)) % 1;
+      const rad = 54 + tNorm * maxSpan * 0.62;
       ctx.save();
-      ctx.rotate(ang);
-      ctx.strokeStyle = i % 2 === 0 ? `${stage.primary}77` : `${stage.secondary}77`;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(28, 0);
-      ctx.lineTo(rad, 38 * Math.sin(starSeed * 2.2));
-      ctx.lineTo(rad * 0.65, -34);
-      ctx.closePath();
-      ctx.stroke();
+      ctx.translate(cx, viewH * 0.44);
+      ctx.rotate(Math.PI / 4 + i * 0.06);
+      ctx.strokeStyle = i % 2 === 0 ? `${stage.primary}66` : `${stage.secondary}66`;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-rad * 0.7, -rad * 0.7, rad * 1.4, rad * 1.4);
       ctx.restore();
     }
-  } else if (stage.bgStyle === 'glitch') {
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = kickPulse > 0.5 ? `${stage.primary}88` : `${stage.secondary}44`;
-    ctx.lineWidth = 3;
-    for (let i = 0; i < 7; i++) {
-      const offset = (i * 90 + starSeed * 320) % viewH;
+
+    const beamOffset = Math.min(viewW * 0.34, 240);
+    const beamAlpha = isPreDropVacuum ? 0.12 : 0.22 + kickPulse * 0.45;
+    ctx.lineWidth = 4;
+    ctx.globalAlpha = beamAlpha;
+    ctx.strokeStyle = '#ff2a5f';
+    ctx.beginPath();
+    ctx.moveTo(cx - beamOffset, 0);
+    ctx.lineTo(cx - beamOffset * 1.15, viewH);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#00f0ff';
+    ctx.beginPath();
+    ctx.moveTo(cx + beamOffset, 0);
+    ctx.lineTo(cx + beamOffset * 1.15, viewH);
+    ctx.stroke();
+  } else if (stage.bgStyle === 'motion_4096') {
+    // 4) 4096 Swiss Motion-Graphic Grid + Corner Crosshairs + Subtle Beat Counter
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.055)';
+    ctx.lineWidth = 1;
+    const gridGap = 72;
+    for (let x = cx % gridGap; x < viewW; x += gridGap) {
       ctx.beginPath();
-      ctx.moveTo(0, offset);
-      ctx.lineTo(cx, offset - 50);
-      ctx.lineTo(viewW, offset);
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, viewH);
       ctx.stroke();
     }
+    for (let y = (viewH * 0.5) % gridGap; y < viewH; y += gridGap) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(viewW, y);
+      ctx.stroke();
+    }
+
+    // Snapping corner crosshair brackets
+    const pad = 42 - kickPulse * 8;
+    const arm = 24;
+    ctx.strokeStyle = `${stage.primary}88`;
+    ctx.lineWidth = 2;
+    const corners: Array<[number, number, number, number]> = [
+      [pad, pad + 40, 1, 1],
+      [viewW - pad, pad + 40, -1, 1],
+      [pad, viewH - pad, 1, -1],
+      [viewW - pad, viewH - pad, -1, -1]
+    ];
+    for (const [bx, by, dx, dy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(bx + dx * arm, by);
+      ctx.lineTo(bx, by);
+      ctx.lineTo(bx, by + dy * arm);
+      ctx.stroke();
+    }
+
+    // Giant subtle low-opacity vector beat numeral (1 / 2 / 3 / 4)
+    const beatNum = ((wholeBeat % 4) + 1).toString();
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 ${Math.min(viewW, viewH) * 0.34}px ${UI_FONT}`;
+    ctx.strokeStyle = `rgba(248, 250, 252, ${isPreDropVacuum ? 0.04 : 0.08 + kickPulse * 0.06})`;
+    ctx.lineWidth = 2;
+    ctx.strokeText(beatNum, cx, viewH * 0.44);
+    ctx.restore();
   } else {
+    // 5) Underground Minimal Laser Cage (overhead symmetric volumetric fan rays)
     ctx.globalCompositeOperation = 'lighter';
-    const baseHue = Math.floor(starSeed * 95) % 360;
-    for (let r = 0; r < 5; r++) {
-      const tNorm = (r / 5 + (1 - beatPhase) * 0.2) % 1;
-      const rad = 42 + tNorm * maxSpan * 0.7;
-      ctx.strokeStyle = `hsla(${(baseHue + r * 55) % 360}, 95%, 62%, 0.45)`;
-      ctx.lineWidth = 3;
+    const rays = 8;
+    const sweep = Math.sin(starSeed * 1.15) * 0.14;
+    for (let i = 0; i < rays; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const spread = (Math.floor(i / 2) + 1) * 0.22 + sweep * side;
+      const topX = cx + side * (80 + Math.floor(i / 2) * 36);
+      const botX = cx + Math.sin(spread) * viewW * 0.78;
+      ctx.strokeStyle = i % 2 === 0 ? stage.primary : stage.secondary;
+      ctx.globalAlpha = isPreDropVacuum ? 0.08 : 0.14 + kickPulse * 0.26;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(cx, hy, rad, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    for (let i = 0; i < 36; i++) {
-      const ang = (Math.PI * 2 * i) / 36 + starSeed * 0.25;
-      const dist = (i * 41 + starSeed * 380) % (maxSpan * 0.72);
-      const len = 18 + (dist / maxSpan) * 48;
-      ctx.strokeStyle = `hsla(${(baseHue + i * 18) % 360}, 95%, 68%, 0.7)`;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * dist, hy + Math.sin(ang) * dist);
-      ctx.lineTo(cx + Math.cos(ang) * (dist + len), hy + Math.sin(ang) * (dist + len));
+      ctx.moveTo(topX, 0);
+      ctx.lineTo(botX, viewH);
       ctx.stroke();
     }
   }
@@ -1641,48 +1665,41 @@ function drawStageBackdrop(
   ctx.restore();
 }
 
-function drawHeroAndSlash(
-  cx: number,
-  heroY: number,
-  stage: StageThemeSpec,
-  pulse: number
-): void {
-  const bladeColor = feverBeatsLeft > 0 ? '#facc15' : stage.primary;
+function drawSaberSlash(cx: number, strikeY: number, stage: StageThemeSpec): void {
+  if (heroSlashAnim <= 0.02) return;
 
-  if (heroSlashAnim > 0.02) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const len = 112;
+  const ang1 = heroSlashDir > 0 ? -0.58 : 0.58;
+  const slashColor = heroSlashDir > 0 ? '#ff2a5f' : '#00f0ff';
+
+  const renderBlade = (angle: number, color: string) => {
+    const dx = Math.cos(angle) * len;
+    const dy = Math.sin(angle) * len;
     ctx.save();
+    ctx.translate(cx, strikeY);
     ctx.globalAlpha = heroSlashAnim;
-    ctx.strokeStyle = bladeColor;
-    ctx.lineWidth = 14 * heroSlashAnim;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 16;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 10 * heroSlashAnim;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    const startA = heroSlashDir > 0 ? Math.PI * 1.12 : Math.PI * 1.88;
-    const endA = heroSlashDir > 0 ? Math.PI * 1.88 : Math.PI * 1.12;
-    ctx.arc(cx, heroY - 30, 88, Math.min(startA, endA), Math.max(startA, endA));
+    ctx.moveTo(-dx, -dy);
+    ctx.lineTo(dx, dy);
     ctx.stroke();
 
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 5 * heroSlashAnim;
+    ctx.lineWidth = 3 * heroSlashAnim;
     ctx.stroke();
     ctx.restore();
+  };
+
+  renderBlade(ang1, heroSlashDual ? '#fde047' : slashColor);
+  if (heroSlashDual) {
+    renderBlade(-ang1, stage.secondary);
   }
-
-  ctx.save();
-  ctx.translate(cx, heroY - pulse * 4);
-  ctx.fillStyle = '#0f172a';
-  ctx.strokeStyle = bladeColor;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(0, -28);
-  ctx.lineTo(20, 14);
-  ctx.lineTo(0, 6);
-  ctx.lineTo(-20, 14);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = stage.secondary;
-  ctx.fillRect(-8, -8, 16, 4);
   ctx.restore();
 }
 
@@ -1779,7 +1796,7 @@ muteBtn.addEventListener('click', () => {
   const nextMuted = !audio.isMuted();
   audio.setMuted(nextMuted);
   updateStudioPrefs({ muted: nextMuted });
-  muteBtn.textContent = nextMuted ? '🔇' : '🔊';
+  muteBtn.textContent = nextMuted ? 'AUDIO: OFF' : 'AUDIO: ON';
 });
 
 offsetSlider.value = String(getStudioPrefs().audioOffsetMs);
@@ -1792,8 +1809,8 @@ offsetSlider.addEventListener('input', () => {
 
 reviveBtn.addEventListener('click', async () => {
   const ok = await monetization.showRewardedBoost(
-    '광고 보고 실드 3개 충전 + 부활!',
-    'Watch Ad to Restore 3 Shields!'
+    '광고 보고 실드 3칸 복구 + 부활',
+    'Watch Ad to Restore 3 Shields'
   );
   if (ok) {
     shields = 3;
@@ -1809,7 +1826,7 @@ reviveBtn.addEventListener('click', async () => {
     phase = 'playing';
     setOverlayVisibility();
     monetization.signalGameplayStart();
-    juice.addFlash('#00f5d4', 0.4, 2.5);
+    juice.addFlash('#00f0ff', 0.35, 2.5);
     updateHud();
   }
 });
@@ -1843,7 +1860,7 @@ shareCardBtn.addEventListener('click', () => {
     {
       gameId: GAME_ID,
       title: 'PULSE HERO',
-      subtitle: lang === 'ko' ? '아케이드 리듬 액션' : 'ARCADE RHYTHM ACTION',
+      subtitle: lang === 'ko' ? '미니멀리스트 리듬 슬래셔' : 'MINIMALIST RHYTHM SLASHER',
       theme: 'cyber',
       accentColor: stageSpec.primary,
       secondaryColor: stageSpec.secondary,

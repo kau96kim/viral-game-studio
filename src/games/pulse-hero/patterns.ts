@@ -1,6 +1,7 @@
 import type { ClubSynthStyle, PsySubgenre, SequencedLeadVoice } from '../../core/audio';
 
 export type EnemyKind = 'drone' | 'twin' | 'heavy' | 'drop';
+export type BeatSubdivision = 0 | 0.25 | 0.5 | 0.75;
 export type BassMode =
   | 'maup_glide'
   | 'boris_minimal'
@@ -10,14 +11,11 @@ export type BassMode =
   | 'goa_octave'
   | 'hitech_fm';
 export type BgStyle =
-  | 'grid'
-  | 'rain'
-  | 'mandala'
-  | 'vortex'
-  | 'spores'
-  | 'kaleidoscope'
-  | 'glitch'
-  | 'hyperspace';
+  | 'samurai_ecg'
+  | 'monochrome_invert'
+  | 'saber_tunnel'
+  | 'motion_4096'
+  | 'minimal_laser_cage';
 
 export interface StageThemeSpec {
   index: number;
@@ -31,6 +29,7 @@ export interface StageThemeSpec {
   synthStyle: ClubSynthStyle;
   leadVoice: SequencedLeadVoice;
   patternId: number;
+  buildId: number;
   bassMode: BassMode;
   swingMs: number;
   symmetryFolds: number;
@@ -49,7 +48,7 @@ export interface StageThemeSpec {
 }
 
 export interface EnemySpawnSpec {
-  offsetInBeat: 0 | 0.5;
+  offsetInBeat: BeatSubdivision;
   kind: EnemyKind;
   lane: -1 | 0 | 1;
   jamMidi: number;
@@ -59,6 +58,12 @@ export interface EnemySpawnSpec {
 export const BEATS_PER_STAGE = 32;
 
 type StepToken = number | '-' | '.';
+
+interface BuildStepSpec {
+  step: 0 | 1 | 2 | 3;
+  kind: EnemyKind;
+  semitoneOffset: number;
+}
 
 /**
  * Expands a 64-step (16-beat, 16th-note) relative interval pattern into MIDI notes,
@@ -80,132 +85,137 @@ function compileHook64(rootMidi: number, tokens: StepToken[]): number[] {
 }
 
 /**
- * Extracts 16 distinct non-rest lead pitches (>= 48) for stage summary & chart metadata.
+ * Extracts 16 representative non-rest lead pitches (>= 48) per stage for stage identity & tests.
  */
 function extractJamMelody16(leadNotes64: number[], fallbackRoot: number): number[] {
   const out: number[] = [];
   for (let b = 0; b < 16; b++) {
-    const step0 = leadNotes64[b * 4];
-    const step2 = leadNotes64[b * 4 + 2];
-    const chosen = step0 > 0 ? step0 : step2 > 0 ? step2 : fallbackRoot;
+    let chosen = fallbackRoot;
+    for (let s = 0; s < 4; s++) {
+      const val = leadNotes64[b * 4 + s];
+      if (val > 0) {
+        chosen = val;
+        break;
+      }
+    }
     out.push(Math.max(48, chosen));
   }
   return out;
 }
 
-// Archetype 0: SAMURAI TECHNO (Rhythm Doctor 1-1 vibe — crisp minor-pentatonic cyber-koto call & response)
+// Archetype 0: SAMURAI TECHNO (Rhythm Doctor 1-1 vibe + Tresillo + 16th katana bursts)
 const HOOK_SAMURAI_TECHNO: StepToken[] = [
   // Beats 0..3
-  0, '-', 7, '-',
+  0, 3, 7, '-',
   0, '-', '.', '.',
-  3, '-', 0, '-',
-  -2, '-', '-', '.',
-  // Beats 4..7 (7th beat rests for dramatic count/echo!)
-  -5, '-', 0, '-',
-  0, '-', 3, '-',
-  7, '-', '-', '.',
+  3, '-', 0, -2,
+  -2, '-', -5, '.',
+  // Beats 4..7
+  0, '-', '-', 3,
+  5, '-', 7, '-',
+  10, '-', '-', '.',
   '.', '.', '.', '.',
   // Beats 8..11
   0, '-', 5, '-',
   7, '-', '.', '.',
+  '.', '.', '.', '.',
   3, '-', 5, '-',
-  3, '-', '-', '.',
   // Beats 12..15
+  3, '-', '-', '.',
   5, '-', 3, '-',
-  0, '-', -2, '-',
   0, '-', '-', '.',
   '.', '.', '.', '.'
 ];
 
-// Archetype 1: SHADOW APPLE (Taiko Bad Apple!! — driving 8th-note minor scalar climb + octave peak)
+// Archetype 1: BAD SHADOW (Bad Apple!! Beat Saber x Taiko driving minor streams)
 const HOOK_SHADOW_APPLE: StepToken[] = [
   // Beats 0..3
-  0, '-', 2, '-',
+  0, 2, 3, '-',
   3, '-', 5, '-',
-  7, '-', 12, '-',
+  7, 10, 12, '-',
   10, '-', '-', '.',
   // Beats 4..7
   7, '-', 5, '-',
-  7, '-', 3, '-',
+  7, 5, 3, '-',
   2, '-', '-', '.',
   '.', '.', '.', '.',
   // Beats 8..11
-  0, '-', 2, '-',
-  3, '-', 5, '-',
+  0, '-', 2, 3,
+  5, '-', '-', '.',
   7, '-', 8, '-',
-  10, '-', '-', '.',
+  10, '-', 12, '-',
   // Beats 12..15
-  12, '-', 10, '-',
+  10, '-', '-', '.',
   7, '-', 5, '-',
   3, '-', '-', '.',
   '.', '.', '.', '.'
 ];
 
-// Archetype 2: MAU P TECH-HOUSE BRASS (Gritty minor club syncopation with Phrygian sting)
+// Archetype 2: AMSTERDAM LASER (Mau P Tresillo 3-3-2 tech-house brass)
 const HOOK_MAUP_BRASS: StepToken[] = [
   // Beats 0..3
-  0, '-', 0, '-',
-  3, '-', 0, '-',
-  7, '-', 5, '-',
-  3, '-', '-', '.',
+  0, '-', '.', 3,
+  '.', '.', 0, '-',
+  7, '-', '-', '.',
+  5, '-', 3, '-',
   // Beats 4..7
-  0, '-', 1, '-',
+  0, '-', 1, 3,
   0, '-', 3, '-',
   7, '-', '-', '.',
   '.', '.', '.', '.',
   // Beats 8..11
-  0, '-', 3, '-',
+  0, '-', '.', 3,
   5, '-', 3, '-',
-  7, '-', 10, '-',
   7, '-', '-', '.',
+  '.', '.', '.', '.',
   // Beats 12..15
-  5, '-', 3, '-',
-  1, '-', 0, '-',
+  10, 7, 5, '-',
+  '.', '.', 3, '-',
   0, '-', '-', '.',
   '.', '.', '.', '.'
 ];
 
-// Archetype 3: BORIS BREJCHA MINIMAL PLUCK (Hypnotic octave bounce + minor 2nd/6th tension)
+// Archetype 3: 4096 VECTOR (Boris Brejcha minimal micro-snaps + delay)
 const HOOK_BORIS_PLUCK: StepToken[] = [
   // Beats 0..3
   0, '-', 12, '-',
-  3, '-', 2, '-',
-  0, '-', '.', '.',
-  7, '-', '-', '.',
+  3, 2, 0, '-',
+  7, '-', 12, '-',
+  10, '-', '-', '.',
   // Beats 4..7
-  8, '-', 7, '-',
-  5, '-', 3, '-',
+  8, 7, '.', 5,
+  3, 2, 5, '-',
   2, '-', '-', '.',
   '.', '.', '.', '.',
   // Beats 8..11
   0, '-', 3, '-',
-  7, '-', 10, '-',
-  12, '-', 10, '-',
+  '.', '.', 7, '-',
+  10, '-', 12, '-',
   7, '-', '-', '.',
   // Beats 12..15
-  8, '-', 7, '-',
-  3, '-', 2, '-',
+  8, 7, 3, '-',
+  '.', '.', '.', '.',
   0, '-', '-', '.',
   '.', '.', '.', '.'
 ];
 
-// Archetype 4: FRED AGAIN.. EUPHORIA ANTHEM (Soaring UK rave m9 supersaw melody)
+// Archetype 4: SABER EUPHORIA (Beat Saber x Fred again.. UK rave anthem)
 const HOOK_FRED_ANTHEM: StepToken[] = [
   // Beats 0..3
-  0, '-', 7, '-',
-  10, '-', 7, '-',
-  3, '-', 5, '-',
+  0, 3, 7, 10,
+  12, '-', 10, 7,
   7, '-', '-', '.',
+  3, '-', '.', 5,
   // Beats 4..7
+  7, '-', 10, '-',
   12, '-', 10, '-',
-  7, '-', 5, '-',
-  3, '-', '-', '.',
+  7, '-', '-', '.',
   '.', '.', '.', '.',
   // Beats 8..11
-  -2, '-', 3, '-',
-  7, '-', 10, '-',
-  14, '-', 12, '-',
-  10, '-', '-', '.',
+  -2, '-', '.', 3,
+  '.', '.', 7, '-',
+  10, '-', 14, '-',
+  12, '-', '-', '.',
   // Beats 12..15
   7, '-', 5, '-',
   3, '-', 2, '-',
@@ -213,13 +223,13 @@ const HOOK_FRED_ANTHEM: StepToken[] = [
   '.', '.', '.', '.'
 ];
 
-// Archetype 5: 303 ACID / PSY ODYSSEY (Phrygian Dominant razor rave lead)
+// Archetype 5: ACID OVERDRIVE (303 Acid / Psy Tresillo + alternating streams)
 const HOOK_ACID_PSY: StepToken[] = [
   // Beats 0..3
-  0, '-', 1, '-',
-  4, '-', 1, '-',
+  0, '-', 1, 4,
+  1, '-', 4, '-',
   7, '-', 5, '-',
-  4, '-', 1, '-',
+  4, '-', '-', '.',
   // Beats 4..7
   0, '-', 7, '-',
   8, '-', 7, '-',
@@ -227,8 +237,8 @@ const HOOK_ACID_PSY: StepToken[] = [
   '.', '.', '.', '.',
   // Beats 8..11
   0, '-', 4, '-',
-  7, '-', 8, '-',
-  10, '-', 8, '-',
+  7, '-', '.', 8,
+  '.', '.', 10, '-',
   7, '-', '-', '.',
   // Beats 12..15
   5, '-', 4, '-',
@@ -266,6 +276,7 @@ interface StageBlueprint {
   synthStyle: ClubSynthStyle;
   leadVoice: SequencedLeadVoice;
   patternId: number;
+  buildId: number;
   bassMode: BassMode;
   swingMs: number;
   symmetryFolds: number;
@@ -285,334 +296,345 @@ interface StageBlueprint {
 const STAGE_BLUEPRINTS: StageBlueprint[] = [
   {
     bpm: 128,
-    codeName: 'STAGE 01',
+    codeName: '01 // SAMURAI',
     titleKo: '사무라이 테크노',
     titleEn: 'SAMURAI TECHNO',
     subgenre: 'techno',
-    subgenreLabel: 'CYBER KOTO GROOVE',
+    subgenreLabel: 'CYBER KOTO TRESILLO',
     artistVibe: 'RHYTHM DOCTOR',
     synthStyle: 'maup_stab',
     leadVoice: 'samurai_tech',
     patternId: 0,
+    buildId: 0,
     bassMode: 'maup_glide',
-    swingMs: 10,
+    swingMs: 8,
     symmetryFolds: 6,
     fmRatio: 2.0,
-    primary: '#ff3366',
-    secondary: '#00f5d4',
-    bgTop: '#060818',
-    bgBottom: '#131636',
-    bgStyle: 'grid',
-    rootMidi: 69, // A4
+    primary: '#ff2a5f',
+    secondary: '#00f0ff',
+    bgTop: '#040508',
+    bgBottom: '#0a0b12',
+    bgStyle: 'samurai_ecg',
+    rootMidi: 69,
     bassNotes: [33, 33, 33, 33, 36, 33, 31, 33, 33, 33, 40, 38, 36, 33, 31, 28],
     chordRoots: [45, 43, 41, 43],
     arpNotes: [57, 60, 64, 60, 55, 59, 62, 59, 53, 57, 60, 57, 55, 59, 64, 59],
-    cutoffBase: 1450
+    cutoffBase: 1480
   },
   {
-    bpm: 134,
-    codeName: 'STAGE 02',
-    titleKo: '섀도우 애플 레이브',
-    titleEn: 'SHADOW APPLE RAVE',
+    bpm: 135,
+    codeName: '02 // SHADOW APPLE',
+    titleKo: '배드 섀도우',
+    titleEn: 'BAD SHADOW',
     subgenre: 'fullon',
-    subgenreLabel: 'EURO-TECHNO DRIVE',
-    artistVibe: 'BAD APPLE!!',
+    subgenreLabel: 'MONOCHROME EURO-TECH',
+    artistVibe: 'BAD APPLE // TAIKO',
     synthStyle: 'psy_hybrid',
     leadVoice: 'euro_apple',
     patternId: 1,
+    buildId: 1,
     bassMode: 'goa_octave',
-    swingMs: 4,
+    swingMs: 0,
     symmetryFolds: 8,
     fmRatio: 2.0,
-    primary: '#f43f5e',
-    secondary: '#38bdf8',
-    bgTop: '#0a0718',
-    bgBottom: '#220f38',
-    bgStyle: 'mandala',
-    rootMidi: 66, // F#4
+    primary: '#ff2a5f',
+    secondary: '#00f0ff',
+    bgTop: '#040406',
+    bgBottom: '#09090d',
+    bgStyle: 'monochrome_invert',
+    rootMidi: 66,
     bassNotes: [30, 42, 30, 42, 32, 44, 33, 45, 35, 47, 33, 45, 32, 44, 30, 42],
     chordRoots: [42, 44, 45, 47],
     arpNotes: [54, 57, 61, 66, 56, 59, 63, 68, 57, 61, 64, 69, 59, 63, 66, 71],
-    cutoffBase: 1680
+    cutoffBase: 1700
   },
   {
     bpm: 138,
-    codeName: 'STAGE 03',
-    titleKo: '암스테르담 애프터아워스',
-    titleEn: 'AMSTERDAM AFTERHOURS',
+    codeName: '03 // AMSTERDAM',
+    titleKo: '암스테르담 레이저',
+    titleEn: 'AMSTERDAM LASER',
     subgenre: 'techno',
-    subgenreLabel: 'MAU P TECH-HOUSE',
+    subgenreLabel: '3-3-2 TECH-HOUSE',
     artistVibe: 'MAU P',
     synthStyle: 'maup_stab',
     leadVoice: 'maup_brass',
     patternId: 2,
+    buildId: 2,
     bassMode: 'maup_glide',
-    swingMs: 12,
+    swingMs: 10,
     symmetryFolds: 6,
     fmRatio: 1.5,
-    primary: '#00f5d4',
-    secondary: '#3b82f6',
-    bgTop: '#050919',
-    bgBottom: '#0d2240',
-    bgStyle: 'rain',
-    rootMidi: 67, // G4
+    primary: '#00f0ff',
+    secondary: '#fde047',
+    bgTop: '#040508',
+    bgBottom: '#08101c',
+    bgStyle: 'minimal_laser_cage',
+    rootMidi: 67,
     bassNotes: [31, 31, 31, 32, 31, 31, 34, 29, 31, 31, 38, 36, 34, 32, 31, 29],
     chordRoots: [43, 44, 46, 41],
     arpNotes: [55, 58, 62, 58, 56, 60, 63, 60, 58, 62, 65, 62, 53, 56, 60, 56],
-    cutoffBase: 1520
+    cutoffBase: 1550
   },
   {
     bpm: 142,
-    codeName: 'STAGE 04',
-    titleKo: '퍼플 하이테크 미니멀',
-    titleEn: 'PURPLE MINIMAL',
+    codeName: '04 // 4096 VECTOR',
+    titleKo: '4096 벡터 미니멀',
+    titleEn: '4096 VECTOR',
     subgenre: 'prog_psy',
-    subgenreLabel: 'BORIS HIGH-TECH MINIMAL',
-    artistVibe: 'BORIS BREJCHA',
+    subgenreLabel: 'MINIMAL VECTOR GROOVE',
+    artistVibe: 'BORIS x 4096',
     synthStyle: 'boris_minimal',
     leadVoice: 'boris_pluck',
     patternId: 3,
+    buildId: 3,
     bassMode: 'boris_minimal',
-    swingMs: 6,
-    symmetryFolds: 10,
+    swingMs: 4,
+    symmetryFolds: 8,
     fmRatio: 2.0,
-    primary: '#c084fc',
-    secondary: '#00f5d4',
-    bgTop: '#110624',
-    bgBottom: '#290d44',
-    bgStyle: 'vortex',
-    rootMidi: 62, // D4
+    primary: '#00f0ff',
+    secondary: '#ff2a5f',
+    bgTop: '#040508',
+    bgBottom: '#0d0919',
+    bgStyle: 'motion_4096',
+    rootMidi: 62,
     bassNotes: [26, 38, 26, 26, 29, 38, 28, 26, 26, 38, 33, 26, 34, 38, 36, 33],
     chordRoots: [38, 41, 45, 46],
     arpNotes: [50, 57, 62, 57, 53, 57, 65, 57, 55, 62, 69, 62, 58, 62, 65, 62],
-    cutoffBase: 1740
+    cutoffBase: 1760
   },
   {
-    bpm: 145,
-    codeName: 'STAGE 05',
-    titleKo: '턴 온 더 라이츠',
-    titleEn: 'TURN ON THE LIGHTS',
+    bpm: 146,
+    codeName: '05 // SABER TUNNEL',
+    titleKo: '세이버 유포리아',
+    titleEn: 'SABER EUPHORIA',
     subgenre: 'fullon',
-    subgenreLabel: 'FRED AGAIN UK RAVE',
-    artistVibe: 'FRED AGAIN..',
+    subgenreLabel: 'UK SABER ANTHEM',
+    artistVibe: 'BEAT SABER x FRED',
     synthStyle: 'fred_euphoria',
     leadVoice: 'fred_anthem',
     patternId: 4,
+    buildId: 4,
     bassMode: 'fred_rumble',
-    swingMs: 11,
+    swingMs: 8,
     symmetryFolds: 8,
     fmRatio: 2.0,
-    primary: '#38bdf8',
-    secondary: '#f472b6',
-    bgTop: '#070f26',
-    bgBottom: '#261442',
-    bgStyle: 'kaleidoscope',
-    rootMidi: 60, // C4
+    primary: '#ff2a5f',
+    secondary: '#00f0ff',
+    bgTop: '#04050a',
+    bgBottom: '#100c20',
+    bgStyle: 'saber_tunnel',
+    rootMidi: 60,
     bassNotes: [24, 24, 24, 27, 24, 24, 31, 22, 24, 27, 31, 29, 24, 22, 20, 22],
     chordRoots: [36, 44, 43, 46],
     arpNotes: [48, 55, 58, 55, 51, 58, 62, 58, 55, 62, 65, 62, 53, 60, 63, 60],
-    cutoffBase: 1620
-  },
-  {
-    bpm: 148,
-    codeName: 'STAGE 06',
-    titleKo: '베를린 하드그루브',
-    titleEn: 'BERLIN HARDGROOVE',
-    subgenre: 'techno',
-    subgenreLabel: '909 WAREHOUSE TECH',
-    artistVibe: 'MAU P',
-    synthStyle: 'maup_stab',
-    leadVoice: 'maup_brass',
-    patternId: 2,
-    bassMode: 'offbeat',
-    swingMs: 8,
-    symmetryFolds: 8,
-    fmRatio: 2.5,
-    primary: '#facc15',
-    secondary: '#ff2e93',
-    bgTop: '#1a0a07',
-    bgBottom: '#391313',
-    bgStyle: 'glitch',
-    rootMidi: 65, // F4
-    bassNotes: [29, 29, 41, 29, 32, 41, 34, 29, 29, 41, 36, 29, 39, 36, 32, 29],
-    chordRoots: [41, 44, 48, 46],
-    arpNotes: [53, 60, 63, 60, 56, 63, 67, 63, 60, 67, 70, 67, 58, 65, 68, 65],
-    cutoffBase: 1860
+    cutoffBase: 1650
   },
   {
     bpm: 152,
-    codeName: 'STAGE 07',
-    titleKo: '그래비티 마스크',
-    titleEn: 'GRAVITY MASK',
-    subgenre: 'goa',
-    subgenreLabel: 'DARK MINIMAL EUPHORIA',
-    artistVibe: 'BORIS BREJCHA',
-    synthStyle: 'boris_minimal',
-    leadVoice: 'boris_pluck',
-    patternId: 3,
-    bassMode: 'boris_minimal',
-    swingMs: 5,
-    symmetryFolds: 10,
-    fmRatio: 2.5,
-    primary: '#a3e635',
-    secondary: '#00f5d4',
-    bgTop: '#061813',
-    bgBottom: '#103628',
-    bgStyle: 'spores',
-    rootMidi: 64, // E4
-    bassNotes: [28, 40, 28, 28, 31, 40, 30, 28, 28, 40, 35, 28, 36, 40, 35, 31],
-    chordRoots: [40, 48, 43, 47],
-    arpNotes: [52, 59, 64, 59, 55, 62, 67, 62, 57, 64, 69, 64, 59, 66, 71, 66],
-    cutoffBase: 1940
-  },
-  {
-    bpm: 156,
-    codeName: 'STAGE 08',
-    titleKo: '보일러 유포리아',
-    titleEn: 'BOILER EUPHORIA',
-    subgenre: 'fullon',
-    subgenreLabel: 'UK RAVE ANTHEM',
-    artistVibe: 'FRED AGAIN..',
-    synthStyle: 'fred_euphoria',
-    leadVoice: 'fred_anthem',
-    patternId: 4,
-    bassMode: 'fred_rumble',
-    swingMs: 8,
-    symmetryFolds: 10,
-    fmRatio: 2.0,
-    primary: '#fb7185',
-    secondary: '#38bdf8',
-    bgTop: '#16071c',
-    bgBottom: '#311340',
-    bgStyle: 'mandala',
-    rootMidi: 63, // Eb4
-    bassNotes: [27, 27, 27, 30, 27, 27, 34, 25, 27, 30, 34, 32, 27, 25, 23, 25],
-    chordRoots: [39, 47, 46, 49],
-    arpNotes: [51, 58, 61, 58, 54, 61, 65, 61, 58, 65, 68, 65, 56, 63, 66, 63],
-    cutoffBase: 1980
-  },
-  {
-    bpm: 162,
-    codeName: 'STAGE 09',
-    titleKo: '사이버 사무라이 II',
-    titleEn: 'CYBER SAMURAI II',
-    subgenre: 'techno',
-    subgenreLabel: 'HYPER KOTO TECHNO',
-    artistVibe: 'SAMURAI II',
-    synthStyle: 'acid_warehouse',
-    leadVoice: 'samurai_tech',
-    patternId: 0,
-    bassMode: 'fullon_gallop',
-    swingMs: 4,
-    symmetryFolds: 12,
-    fmRatio: 3.0,
-    primary: '#22d3ee',
-    secondary: '#ff2e93',
-    bgTop: '#050b1f',
-    bgBottom: '#1c1240',
-    bgStyle: 'hyperspace',
-    rootMidi: 71, // B4
-    bassNotes: [35, 35, 47, 35, 38, 47, 40, 35, 35, 47, 42, 35, 43, 47, 40, 38],
-    chordRoots: [47, 45, 43, 45],
-    arpNotes: [59, 62, 66, 62, 57, 61, 64, 61, 55, 59, 62, 59, 57, 61, 66, 61],
-    cutoffBase: 2150
-  },
-  {
-    bpm: 168,
-    codeName: 'STAGE 10',
-    titleKo: '303 애시드 리액터',
-    titleEn: '303 ACID REACTOR',
+    codeName: '06 // 303 REACTOR',
+    titleKo: '303 애시드 오버드라이브',
+    titleEn: 'ACID OVERDRIVE',
     subgenre: 'acid',
-    subgenreLabel: 'PEAK ACID WAREHOUSE',
+    subgenreLabel: 'ACID WAREHOUSE CAGE',
     artistVibe: 'ACID 303',
     synthStyle: 'acid_warehouse',
     leadVoice: 'acid_psy',
     patternId: 5,
+    buildId: 5,
+    bassMode: 'offbeat',
+    swingMs: 4,
+    symmetryFolds: 10,
+    fmRatio: 2.5,
+    primary: '#fde047',
+    secondary: '#00f0ff',
+    bgTop: '#040508',
+    bgBottom: '#141008',
+    bgStyle: 'minimal_laser_cage',
+    rootMidi: 65,
+    bassNotes: [29, 29, 41, 29, 32, 41, 34, 29, 29, 41, 36, 29, 39, 36, 32, 29],
+    chordRoots: [41, 44, 48, 46],
+    arpNotes: [53, 60, 63, 60, 56, 63, 67, 63, 60, 67, 70, 67, 58, 65, 68, 65],
+    cutoffBase: 1920
+  },
+  {
+    bpm: 156,
+    codeName: '07 // CARDIO PULSE',
+    titleKo: '하이테크 심전도',
+    titleEn: 'CYBER CARDIO II',
+    subgenre: 'goa',
+    subgenreLabel: 'MINIMAL SYNCOPATION',
+    artistVibe: 'BORIS BREJCHA',
+    synthStyle: 'boris_minimal',
+    leadVoice: 'boris_pluck',
+    patternId: 3,
+    buildId: 2,
+    bassMode: 'boris_minimal',
+    swingMs: 4,
+    symmetryFolds: 10,
+    fmRatio: 2.5,
+    primary: '#00f0ff',
+    secondary: '#ff2a5f',
+    bgTop: '#040508',
+    bgBottom: '#081312',
+    bgStyle: 'samurai_ecg',
+    rootMidi: 64,
+    bassNotes: [28, 40, 28, 28, 31, 40, 30, 28, 28, 40, 35, 28, 36, 40, 35, 31],
+    chordRoots: [40, 48, 43, 47],
+    arpNotes: [52, 59, 64, 59, 55, 62, 67, 62, 57, 64, 69, 64, 59, 66, 71, 66],
+    cutoffBase: 2020
+  },
+  {
+    bpm: 160,
+    codeName: '08 // MONOCHROME II',
+    titleKo: '섀도우 반전 트립',
+    titleEn: 'INVERT EUPHORIA',
+    subgenre: 'darkpsy',
+    subgenreLabel: 'FAST UK RAVE',
+    artistVibe: 'FRED AGAIN..',
+    synthStyle: 'fred_euphoria',
+    leadVoice: 'fred_anthem',
+    patternId: 4,
+    buildId: 0,
+    bassMode: 'fred_rumble',
+    swingMs: 6,
+    symmetryFolds: 10,
+    fmRatio: 2.5,
+    primary: '#f8fafc',
+    secondary: '#ff2a5f',
+    bgTop: '#040406',
+    bgBottom: '#0b0b10',
+    bgStyle: 'monochrome_invert',
+    rootMidi: 63,
+    bassNotes: [27, 27, 27, 30, 27, 27, 34, 25, 27, 30, 34, 32, 27, 25, 23, 25],
+    chordRoots: [39, 47, 46, 49],
+    arpNotes: [51, 58, 61, 58, 54, 61, 65, 61, 58, 65, 68, 65, 56, 63, 66, 63],
+    cutoffBase: 2080
+  },
+  {
+    bpm: 164,
+    codeName: '09 // HYPER KOTO',
+    titleKo: '사이버 사무라이 II',
+    titleEn: 'CYBER SAMURAI II',
+    subgenre: 'techno',
+    subgenreLabel: 'KATANA TECHNO 164',
+    artistVibe: 'SAMURAI II',
+    synthStyle: 'acid_warehouse',
+    leadVoice: 'samurai_tech',
+    patternId: 0,
+    buildId: 4,
+    bassMode: 'fullon_gallop',
+    swingMs: 0,
+    symmetryFolds: 12,
+    fmRatio: 3.0,
+    primary: '#ff2a5f',
+    secondary: '#00f0ff',
+    bgTop: '#040509',
+    bgBottom: '#140814',
+    bgStyle: 'saber_tunnel',
+    rootMidi: 71,
+    bassNotes: [35, 35, 47, 35, 38, 47, 40, 35, 35, 47, 42, 35, 43, 47, 40, 38],
+    chordRoots: [47, 45, 43, 45],
+    arpNotes: [59, 62, 66, 62, 57, 61, 64, 61, 55, 59, 62, 59, 57, 61, 66, 61],
+    cutoffBase: 2180
+  },
+  {
+    bpm: 168,
+    codeName: '10 // MOTION MATRIX',
+    titleKo: '모션 매트릭스 168',
+    titleEn: 'MOTION MATRIX',
+    subgenre: 'hitech',
+    subgenreLabel: 'VECTOR HARDGROOVE',
+    artistVibe: 'MAU P // 4096',
+    synthStyle: 'maup_stab',
+    leadVoice: 'maup_brass',
+    patternId: 2,
+    buildId: 5,
     bassMode: 'goa_octave',
     swingMs: 4,
     symmetryFolds: 12,
     fmRatio: 3.0,
-    primary: '#2dd4bf',
-    secondary: '#facc15',
-    bgTop: '#051618',
-    bgBottom: '#0e322b',
-    bgStyle: 'vortex',
-    rootMidi: 64, // E4 Phrygian
-    bassNotes: [28, 40, 29, 28, 31, 40, 34, 28, 28, 40, 33, 28, 35, 34, 31, 29],
-    chordRoots: [40, 41, 46, 40],
-    arpNotes: [52, 59, 64, 59, 53, 60, 65, 60, 55, 62, 67, 62, 52, 59, 64, 59],
-    cutoffBase: 2280
-  },
-  {
-    bpm: 174,
-    codeName: 'STAGE 11',
-    titleKo: '스페이스 다이버 싸이',
-    titleEn: 'SPACE DIVER PSY',
-    subgenre: 'darkpsy',
-    subgenreLabel: 'HI-TECH EURO PSY',
-    artistVibe: 'SHADOW PSY',
-    synthStyle: 'psy_hybrid',
-    leadVoice: 'euro_apple',
-    patternId: 1,
-    bassMode: 'fullon_gallop',
-    swingMs: 4,
-    symmetryFolds: 12,
-    fmRatio: 3.5,
-    primary: '#f472b6',
-    secondary: '#22d3ee',
-    bgTop: '#160722',
-    bgBottom: '#0f2840',
-    bgStyle: 'kaleidoscope',
-    rootMidi: 68, // G#4
+    primary: '#00f0ff',
+    secondary: '#fde047',
+    bgTop: '#040508',
+    bgBottom: '#08141c',
+    bgStyle: 'motion_4096',
+    rootMidi: 68,
     bassNotes: [32, 44, 33, 32, 36, 44, 37, 32, 32, 44, 39, 32, 40, 44, 39, 36],
     chordRoots: [44, 45, 51, 44],
     arpNotes: [56, 63, 66, 63, 57, 64, 68, 64, 60, 66, 71, 66, 56, 63, 68, 63],
-    cutoffBase: 2420
+    cutoffBase: 2300
+  },
+  {
+    bpm: 174,
+    codeName: '11 // ECLIPSE',
+    titleKo: '이클립스 싸이 레이브',
+    titleEn: 'ECLIPSE PSY DRIVE',
+    subgenre: 'forest',
+    subgenreLabel: 'HI-TECH EURO PSY',
+    artistVibe: 'BAD APPLE PSY',
+    synthStyle: 'psy_hybrid',
+    leadVoice: 'euro_apple',
+    patternId: 1,
+    buildId: 3,
+    bassMode: 'fullon_gallop',
+    swingMs: 0,
+    symmetryFolds: 12,
+    fmRatio: 3.5,
+    primary: '#ff2a5f',
+    secondary: '#f8fafc',
+    bgTop: '#040406',
+    bgBottom: '#140814',
+    bgStyle: 'minimal_laser_cage',
+    rootMidi: 64,
+    bassNotes: [28, 40, 29, 28, 31, 40, 34, 28, 28, 40, 33, 28, 35, 34, 31, 29],
+    chordRoots: [40, 41, 46, 40],
+    arpNotes: [52, 59, 64, 59, 53, 60, 65, 60, 55, 62, 67, 62, 52, 59, 64, 59],
+    cutoffBase: 2440
   },
   {
     bpm: 180,
-    codeName: 'STAGE 12',
-    titleKo: '오메가 리듬 오디세이',
-    titleEn: 'OMEGA RHYTHM ODYSSEY',
+    codeName: '12 // OMEGA VOID',
+    titleKo: '오메가 보이드 180',
+    titleEn: 'OMEGA VOID',
     subgenre: 'hitech',
-    subgenreLabel: 'HYPERSPACE PSY-TECHNO',
+    subgenreLabel: 'HYPERSPACE SABER',
     artistVibe: 'CLUB ODYSSEY',
     synthStyle: 'acid_warehouse',
     leadVoice: 'acid_psy',
     patternId: 5,
+    buildId: 1,
     bassMode: 'hitech_fm',
-    swingMs: 4,
+    swingMs: 0,
     symmetryFolds: 12,
     fmRatio: 3.5,
     primary: '#fde047',
-    secondary: '#00f5d4',
-    bgTop: '#09091f',
-    bgBottom: '#261248',
-    bgStyle: 'hyperspace',
-    rootMidi: 61, // C#4
+    secondary: '#ff2a5f',
+    bgTop: '#040508',
+    bgBottom: '#120816',
+    bgStyle: 'saber_tunnel',
+    rootMidi: 61,
     bassNotes: [25, 37, 27, 28, 31, 37, 32, 25, 25, 33, 36, 32, 31, 37, 28, 27],
     chordRoots: [37, 39, 40, 44],
     arpNotes: [49, 56, 61, 56, 50, 57, 62, 57, 52, 59, 64, 59, 49, 56, 61, 56],
-    cutoffBase: 2560
+    cutoffBase: 2580
   }
 ];
 
 const INFINITE_PALETTES: Array<{ primary: string; secondary: string; bgTop: string; bgBottom: string }> = [
-  { primary: '#00f5d4', secondary: '#ff2e93', bgTop: '#060a1e', bgBottom: '#230d3c' },
-  { primary: '#a3e635', secondary: '#38bdf8', bgTop: '#051519', bgBottom: '#13302b' },
-  { primary: '#fde047', secondary: '#a855f7', bgTop: '#160722', bgBottom: '#31113b' },
-  { primary: '#fb7185', secondary: '#22d3ee', bgTop: '#190616', bgBottom: '#0c243a' },
-  { primary: '#f97316', secondary: '#facc15', bgTop: '#1c0906', bgBottom: '#371412' },
-  { primary: '#e879f9', secondary: '#34d399', bgTop: '#150721', bgBottom: '#0e2d2c' }
+  { primary: '#ff2a5f', secondary: '#00f0ff', bgTop: '#040508', bgBottom: '#0c0b16' },
+  { primary: '#00f0ff', secondary: '#fde047', bgTop: '#040508', bgBottom: '#08131a' },
+  { primary: '#f8fafc', secondary: '#ff2a5f', bgTop: '#040406', bgBottom: '#0d0b12' },
+  { primary: '#fde047', secondary: '#00f0ff', bgTop: '#040508', bgBottom: '#11100a' },
+  { primary: '#ff2a5f', secondary: '#f8fafc', bgTop: '#040508', bgBottom: '#140812' },
+  { primary: '#38bdf8', secondary: '#ff2a5f', bgTop: '#040508', bgBottom: '#08101c' }
 ];
 
 const INFINITE_BG_STYLES: BgStyle[] = [
-  'hyperspace',
-  'kaleidoscope',
-  'mandala',
-  'vortex',
-  'glitch',
-  'spores'
+  'samurai_ecg',
+  'monochrome_invert',
+  'saber_tunnel',
+  'motion_4096',
+  'minimal_laser_cage'
 ];
 
 const INFINITE_SYNTH_STYLES: ClubSynthStyle[] = [
@@ -633,11 +655,11 @@ const INFINITE_BASS_MODES: BassMode[] = [
 ];
 
 const INFINITE_SUBGENRES: Array<{ subgenre: PsySubgenre; label: string }> = [
-  { subgenre: 'fullon', label: 'HYPERSPACE CLUB' },
-  { subgenre: 'hitech', label: 'HI-TECH ODYSSEY' },
-  { subgenre: 'goa', label: 'NEBULA MINIMAL' },
-  { subgenre: 'darkpsy', label: 'QUANTUM WAREHOUSE' },
-  { subgenre: 'forest', label: 'COSMIC RAVE' }
+  { subgenre: 'fullon', label: 'HYPERSPACE SABER' },
+  { subgenre: 'hitech', label: 'HI-TECH VECTOR' },
+  { subgenre: 'goa', label: 'MONOCHROME MINIMAL' },
+  { subgenre: 'darkpsy', label: 'LASER WAREHOUSE' },
+  { subgenre: 'forest', label: 'ACID ODYSSEY' }
 ];
 
 export function getStageSpec(stageIndex: number): StageThemeSpec {
@@ -657,6 +679,7 @@ export function getStageSpec(stageIndex: number): StageThemeSpec {
       synthStyle: bp.synthStyle,
       leadVoice: bp.leadVoice,
       patternId: bp.patternId,
+      buildId: bp.buildId,
       bassMode: bp.bassMode,
       swingMs: bp.swingMs,
       symmetryFolds: bp.symmetryFolds,
@@ -678,8 +701,8 @@ export function getStageSpec(stageIndex: number): StageThemeSpec {
   const extra = safeIdx - (STAGE_BLUEPRINTS.length - 1);
   const bpm = Math.min(196, 180 + extra * 2);
   const patternId = safeIdx % HOOK_TEMPLATES.length;
+  const buildId = (safeIdx * 5) % 6;
   const leadVoice = ARCHETYPE_VOICES[patternId];
-  // Rotate musical keys cleanly across stages 12..25+ in bright lead register (MIDI 57..68)
   const rootMidi = 57 + ((safeIdx * 5) % 12);
   const bassRoot = rootMidi - 36;
   const leadNotes64 = compileHook64(rootMidi, HOOK_TEMPLATES[patternId]);
@@ -700,17 +723,18 @@ export function getStageSpec(stageIndex: number): StageThemeSpec {
   return {
     index: safeIdx,
     bpm,
-    codeName: `STAGE ${String(safeIdx + 1).padStart(2, '0')}`,
-    titleKo: `클럽 오디세이 섹터 ${safeIdx + 1}`,
-    titleEn: `CLUB ODYSSEY ${safeIdx + 1}`,
+    codeName: `${String(safeIdx + 1).padStart(2, '0')} // SECTOR ${safeIdx + 1}`,
+    titleKo: `보이드 섹터 ${safeIdx + 1}`,
+    titleEn: `VOID SECTOR ${safeIdx + 1}`,
     subgenre: genre.subgenre,
     subgenreLabel: genre.label,
-    artistVibe: 'CLUB ODYSSEY',
+    artistVibe: 'VOID ODYSSEY',
     synthStyle,
     leadVoice,
     patternId,
+    buildId,
     bassMode,
-    swingMs: 4,
+    swingMs: 0,
     symmetryFolds: foldsList[safeIdx % foldsList.length],
     fmRatio: fmList[safeIdx % fmList.length],
     primary: pal.primary,
@@ -723,13 +747,167 @@ export function getStageSpec(stageIndex: number): StageThemeSpec {
     leadNotes64,
     jamMelody: extractJamMelody16(leadNotes64, rootMidi),
     arpNotes,
-    cutoffBase: Math.min(2850, 2400 + extra * 50)
+    cutoffBase: Math.min(2850, 2440 + extra * 50)
   };
 }
 
 /**
+ * Single source of truth for all 6 unique Bar-3 (beats 24..30) Pre-Drop Build choreographies.
+ * Beat 31 is always silent Pre-Drop Vacuum ([]).
+ */
+function getBuildSteps(buildId: number, beat: number, bpm: number): BuildStepSpec[] {
+  const bId = ((buildId % 6) + 6) % 6;
+
+  if (bId === 0) {
+    // Build 0: Samurai Heartbeat Freeze (30..31 total blackout hold into Beat-1 Drop!)
+    if (beat === 24) return [{ step: 0, kind: 'drone', semitoneOffset: 0 }];
+    if (beat === 25) return [{ step: 0, kind: 'drone', semitoneOffset: 0 }];
+    if (beat === 26) return [{ step: 0, kind: 'drone', semitoneOffset: 3 }];
+    if (beat === 27) return [{ step: 0, kind: 'twin', semitoneOffset: 5 }];
+    if (beat === 28) {
+      return [
+        { step: 0, kind: 'drone', semitoneOffset: 7 },
+        { step: 2, kind: 'twin', semitoneOffset: 10 }
+      ];
+    }
+    if (beat === 29) return [{ step: 0, kind: 'heavy', semitoneOffset: 12 }];
+    return [];
+  }
+
+  if (bId === 1) {
+    // Build 1: Accelerating Snare Crescendo
+    if (beat === 24) return [{ step: 0, kind: 'drone', semitoneOffset: 0 }];
+    if (beat === 26) return [{ step: 0, kind: 'drone', semitoneOffset: 3 }];
+    if (beat === 28) {
+      return [
+        { step: 0, kind: 'drone', semitoneOffset: 5 },
+        { step: 2, kind: 'twin', semitoneOffset: 7 }
+      ];
+    }
+    if (beat === 29) {
+      return [
+        { step: 0, kind: 'drone', semitoneOffset: 7 },
+        { step: 2, kind: 'twin', semitoneOffset: 10 }
+      ];
+    }
+    if (beat === 30) {
+      if (bpm < 158) {
+        return [
+          { step: 0, kind: 'drone', semitoneOffset: 10 },
+          { step: 1, kind: 'twin', semitoneOffset: 11 },
+          { step: 2, kind: 'heavy', semitoneOffset: 12 }
+        ];
+      }
+      return [
+        { step: 0, kind: 'drone', semitoneOffset: 10 },
+        { step: 2, kind: 'heavy', semitoneOffset: 12 }
+      ];
+    }
+    return [];
+  }
+
+  if (bId === 2) {
+    // Build 2: Tresillo Brass Stutter
+    if (beat === 24) {
+      return [
+        { step: 0, kind: 'heavy', semitoneOffset: 0 },
+        { step: 3, kind: 'twin', semitoneOffset: 3 }
+      ];
+    }
+    if (beat === 25) return [{ step: 2, kind: 'drone', semitoneOffset: 5 }];
+    if (beat === 27) return [{ step: 0, kind: 'heavy', semitoneOffset: 7 }];
+    if (beat === 28) {
+      return [
+        { step: 0, kind: 'drone', semitoneOffset: 7 },
+        { step: 3, kind: 'twin', semitoneOffset: 10 }
+      ];
+    }
+    if (beat === 29) return [{ step: 2, kind: 'drone', semitoneOffset: 10 }];
+    if (beat === 30) return [{ step: 0, kind: 'heavy', semitoneOffset: 12 }];
+    return [];
+  }
+
+  if (bId === 3) {
+    // Build 3: Minimal Ping-Pong Off-Beat Build
+    if (beat === 24) {
+      return [
+        { step: 0, kind: 'drone', semitoneOffset: 0 },
+        { step: 2, kind: 'twin', semitoneOffset: 12 }
+      ];
+    }
+    if (beat === 26) {
+      return [
+        { step: 0, kind: 'drone', semitoneOffset: 3 },
+        { step: 2, kind: 'twin', semitoneOffset: 15 }
+      ];
+    }
+    if (beat === 27) return [{ step: 0, kind: 'heavy', semitoneOffset: 7 }];
+    if (beat === 28) return [{ step: 2, kind: 'twin', semitoneOffset: 10 }];
+    if (beat === 29) {
+      return [
+        { step: 0, kind: 'drone', semitoneOffset: 7 },
+        { step: 2, kind: 'twin', semitoneOffset: 12 }
+      ];
+    }
+    if (beat === 30) {
+      return [
+        { step: 0, kind: 'drone', semitoneOffset: 10 },
+        { step: 2, kind: 'heavy', semitoneOffset: 15 }
+      ];
+    }
+    return [];
+  }
+
+  if (bId === 4) {
+    // Build 4: Beat Saber Anthem Chopper
+    if (beat === 24) return [{ step: 0, kind: 'heavy', semitoneOffset: 0 }];
+    if (beat === 25) return [{ step: 0, kind: 'drone', semitoneOffset: 3 }];
+    if (beat === 26) return [{ step: 0, kind: 'heavy', semitoneOffset: 5 }];
+    if (beat === 27) return [{ step: 0, kind: 'drone', semitoneOffset: 7 }];
+    if (beat === 28) {
+      return [
+        { step: 0, kind: 'drone', semitoneOffset: 7 },
+        { step: 2, kind: 'twin', semitoneOffset: 10 }
+      ];
+    }
+    if (beat === 29) {
+      return [
+        { step: 0, kind: 'drone', semitoneOffset: 10 },
+        { step: 2, kind: 'twin', semitoneOffset: 12 }
+      ];
+    }
+    if (beat === 30) return [{ step: 0, kind: 'heavy', semitoneOffset: 14 }];
+    return [];
+  }
+
+  // Build 5: 303 Acid Gatling Riser
+  if (beat === 24) {
+    return [
+      { step: 0, kind: 'drone', semitoneOffset: 0 },
+      { step: 3, kind: 'twin', semitoneOffset: 1 }
+    ];
+  }
+  if (beat === 25) return [{ step: 2, kind: 'heavy', semitoneOffset: 4 }];
+  if (beat === 27) {
+    return [
+      { step: 0, kind: 'drone', semitoneOffset: 7 },
+      { step: 3, kind: 'twin', semitoneOffset: 8 }
+    ];
+  }
+  if (beat === 28) return [{ step: 2, kind: 'heavy', semitoneOffset: 10 }];
+  if (beat === 29) return [{ step: 2, kind: 'twin', semitoneOffset: 12 }];
+  if (beat === 30) {
+    return [
+      { step: 0, kind: 'drone', semitoneOffset: 12 },
+      { step: 2, kind: 'heavy', semitoneOffset: 13 }
+    ];
+  }
+  return [];
+}
+
+/**
  * Returns the sequenced lead note at any 16th-note step in a 32-beat stage,
- * guaranteed to emit an onset (> 0 MIDI) on every beat/half-beat where a target spawns.
+ * guaranteed to emit an onset (> 0 MIDI) on every beat/16th subdivision where a target spawns.
  */
 export function getLeadNoteAtStep(
   stage: StageThemeSpec,
@@ -742,21 +920,20 @@ export function getLeadNoteAtStep(
   // Pre-Drop Vacuum on Beat 31: total melodic silence before Beat 0 Drop!
   if (b === 31) return null;
 
-  // Bar 3 Build-up (beats 24..30): rising tension synth synchronized 1:1 with build targets
+  // Bar 3 Build-up (beats 24..30): read directly from stage's buildId choreography!
   if (b >= 24 && b <= 30) {
     let buildRoot = stage.chordRoots[3] + 12;
     while (buildRoot < 56) buildRoot += 12;
-    while (buildRoot > 72) buildRoot -= 12;
+    while (buildRoot > 70) buildRoot -= 12;
 
-    if (b === 24 && s === 0) return { midi: buildRoot, holdSteps: 2, accent: true };
-    if (b === 26 && s === 0) return { midi: buildRoot + 3, holdSteps: 2, accent: true };
-    if (b === 28 && s === 0) return { midi: buildRoot + 7, holdSteps: 2, accent: true };
-    if (b === 29 && s === 0) return { midi: buildRoot + 7, holdSteps: 2, accent: false };
-    if (b === 30 && s === 0) return { midi: buildRoot + 10, holdSteps: 2, accent: true };
-    if (b === 30 && s === 2 && stage.index >= 1) {
-      return { midi: buildRoot + 12, holdSteps: 2, accent: true };
-    }
-    return null;
+    const specs = getBuildSteps(stage.buildId, b, stage.bpm);
+    const match = specs.find((sp) => sp.step === s);
+    if (!match) return null;
+    return {
+      midi: Math.max(48, Math.min(84, buildRoot + match.semitoneOffset)),
+      holdSteps: match.kind === 'heavy' ? 2 : 1,
+      accent: s === 0 || match.kind === 'heavy'
+    };
   }
 
   // Phrases 1 & 2 (beats 0..23): index into 64-step (16-beat) hook
@@ -773,7 +950,6 @@ export function getLeadNoteAtStep(
     }
   }
 
-  // Energize Phrase 2 climax (beats 16..23) by lifting low/mid register an octave cleanly
   const isPhrase2 = b >= 16 && b <= 23;
   const midi = isPhrase2 && rawMidi <= 67 ? rawMidi + 12 : rawMidi;
 
@@ -784,16 +960,14 @@ export function getLeadNoteAtStep(
   };
 }
 
-function mirrorLane(lane: -1 | 0 | 1, flip: boolean): -1 | 0 | 1 {
-  if (!flip || lane === 0) return lane;
-  return lane === -1 ? 1 : -1;
+interface RawEventSpec {
+  step: 0 | 1 | 2 | 3;
+  kind: EnemyKind;
 }
 
 /**
- * 32-beat rhythm choreography locked 1:1 to every stage's sequenced lead melody hook:
- * - Stage 0 uses 100% downbeats so the Samurai call-and-response groove clicks immediately.
- * - Stages 1+ spawn a monumental 'drop' target on Beat 0 and pair every 0.5 KA with a 0 DON anchor.
- * - Beats 24..30 execute the DJ build-up; Beat 31 is ALWAYS empty [] (Pre-Drop Vacuum!).
+ * 32-beat syncopated rhythm choreography (16th-note subdivisions, Tresillo grooves,
+ * Katana bursts, and 6 distinct Pre-Drop Builds) locked 1:1 to each stage's lead hook.
  */
 export function getEnemyEventsForBeat(stageIndex: number, localBeatInStage: number): EnemySpawnSpec[] {
   const stage = getStageSpec(stageIndex);
@@ -801,163 +975,304 @@ export function getEnemyEventsForBeat(stageIndex: number, localBeatInStage: numb
   const barIndex = Math.floor(b / 8); // 0..3
   const pb = b % 8; // 0..7
   const chordRoot = stage.chordRoots[barIndex];
-  const downNote = getLeadNoteAtStep(stage, b, 0);
-  const offNote = getLeadNoteAtStep(stage, b, 2);
-  const jamMidi = Math.max(48, downNote ? downNote.midi : stage.jamMelody[b % stage.jamMelody.length]);
-  const twinMidi = Math.max(48, offNote ? offNote.midi : jamMidi);
-  const flip = (stageIndex + barIndex) % 2 === 1;
+  const highBpm = stage.bpm >= 158;
 
   // Beat 31: ALWAYS 1-beat Pre-Drop Vacuum!
   if (b === 31) return [];
 
-  // Beat 0 on Stages 1+: Beat-1 Club Drop Slam!
+  const toSpawnSpecs = (rawList: RawEventSpec[]): EnemySpawnSpec[] => {
+    const out: EnemySpawnSpec[] = [];
+    for (let i = 0; i < rawList.length; i++) {
+      const item = rawList[i];
+      const offsetInBeat = (item.step * 0.25) as BeatSubdivision;
+      const lead = getLeadNoteAtStep(stage, b, item.step);
+      const jamMidi = Math.max(48, lead ? lead.midi : stage.jamMelody[b % stage.jamMelody.length]);
+      let lane: -1 | 0 | 1 = 0;
+      if (item.kind !== 'heavy' && item.kind !== 'drop' && item.step !== 0) {
+        lane = item.step === 2 ? -1 : 1;
+        if (i > 0 && out[i - 1].lane === -1) lane = 1;
+      }
+      out.push({
+        offsetInBeat,
+        kind: item.kind,
+        lane,
+        jamMidi,
+        chordRoot
+      });
+    }
+    return out;
+  };
+
+  // Beat 0 on Stages 1+: Beat-1 Drop Detonation!
   if (b === 0 && stageIndex >= 1) {
-    return [{ offsetInBeat: 0, kind: 'drop', lane: 0, jamMidi, chordRoot }];
+    return toSpawnSpecs([{ step: 0, kind: 'drop' }]);
   }
 
-  const down = (kind: EnemyKind, lane: -1 | 0 | 1): EnemySpawnSpec[] => [
-    { offsetInBeat: 0, kind, lane: mirrorLane(lane, flip), jamMidi, chordRoot }
-  ];
-  const pair = (
-    kindA: EnemyKind,
-    laneA: -1 | 0 | 1,
-    laneB: -1 | 0 | 1
-  ): EnemySpawnSpec[] => [
-    { offsetInBeat: 0, kind: kindA, lane: mirrorLane(laneA, flip), jamMidi, chordRoot },
-    { offsetInBeat: 0.5, kind: 'twin', lane: mirrorLane(laneB, flip), jamMidi: twinMidi, chordRoot }
-  ];
-
-  // Bar 3 (beats 24..30): Build-up hits into Beat 31 Vacuum
+  // Bar 3 (beats 24..30): 6 Unique Stage-Specific Pre-Drop Builds!
   if (barIndex === 3) {
-    if (b === 24) return down('drone', -1);
-    if (b === 26) return down('drone', 1);
-    if (b === 28) return down('heavy', 0);
-    if (b === 30) {
-      return stageIndex === 0 ? down('drone', 0) : pair('drone', -1, 1);
-    }
-    return [];
+    const buildSpecs = getBuildSteps(stage.buildId, b, stage.bpm);
+    return toSpawnSpecs(buildSpecs.map((sp) => ({ step: sp.step, kind: sp.kind })));
   }
 
   const pid = stage.patternId;
 
-  // ARCHETYPE 0 (Stage 0 = Samurai Techno 100% Downbeats; higher stages unlock 8th pairs!)
+  // ARCHETYPE 0: SAMURAI TECHNO (Tresillo + Katana 16th Bursts + 7th-beat freeze)
   if (pid === 0) {
-    if (stageIndex === 0) {
-      if (barIndex === 0) {
-        if (pb === 7) return [];
-        return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', pb % 2 === 0 ? 0 : pb === 1 ? -1 : 1);
-      }
-      if (barIndex === 1) {
-        if (pb === 7) return [];
-        return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', pb % 2 === 0 ? 0 : -1);
-      }
-      // Bar 2 Samurai Call-and-Response (distinct from Bar 0!)
-      if (pb === 1 || pb === 7) return [];
-      return down(pb === 0 || pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
-    }
-    // High-BPM Cyber Samurai II (pairs aligned toHOOK_SAMURAI_TECHNO 8th onsets)
     if (barIndex === 0) {
-      if (pb === 7) return [];
-      if (pb === 2 || pb === 5) return pair('drone', -1, 1);
-      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+      if (pb === 0) return toSpawnSpecs([{ step: 0, kind: 'drone' }]);
+      if (pb === 1) return toSpawnSpecs([{ step: 0, kind: 'drone' }]);
+      if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 3) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 3, kind: 'twin' }]);
+      if (pb === 5) return toSpawnSpecs([{ step: 2, kind: 'drone' }]);
+      if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      return [];
     }
     if (barIndex === 1) {
-      if (pb === 7) return [];
-      if (pb === 0 || pb === 5) return pair('drone', 1, -1);
-      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+      if (pb === 0) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 1) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      if (pb === 2) return [];
+      if (pb === 3) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'drone' }]);
+      if (pb === 5) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      return [];
     }
-    if (pb === 3 || pb === 7) return [];
-    if (pb === 0 || pb === 2 || pb === 4 || pb === 5) return pair('drone', -1, 1);
-    return down('heavy', 0);
+    // Bar 2: Katana 16th Burst + Tresillo answer
+    if (pb === 0) {
+      return toSpawnSpecs(
+        highBpm
+          ? [{ step: 0, kind: 'drone' }, { step: 2, kind: 'drone' }]
+          : [{ step: 0, kind: 'drone' }, { step: 1, kind: 'twin' }, { step: 2, kind: 'drone' }]
+      );
+    }
+    if (pb === 1) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 3, kind: 'twin' }]);
+    if (pb === 3) return toSpawnSpecs([{ step: 2, kind: 'drone' }]);
+    if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    if (pb === 5) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+    if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    return [];
   }
 
-  // ARCHETYPE 1 (Shadow Apple — Taiko Extreme driving streams)
+  // ARCHETYPE 1: BAD SHADOW (Bad Apple!! x Taiko gallops & clusters)
   if (pid === 1) {
     if (barIndex === 0) {
-      if (pb === 7) return [];
-      if (pb === 2 || pb === 5) return pair('drone', -1, 1);
-      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+      if (pb === 1) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 2) {
+        return toSpawnSpecs(
+          highBpm
+            ? [{ step: 0, kind: 'drone' }, { step: 2, kind: 'drone' }]
+            : [{ step: 0, kind: 'drone' }, { step: 1, kind: 'twin' }, { step: 2, kind: 'drone' }]
+        );
+      }
+      if (pb === 3) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 5) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      return [];
     }
     if (barIndex === 1) {
-      if (pb === 7) return [];
-      if (pb === 0 || pb === 2 || pb === 5) return pair('drone', 1, -1);
-      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+      if (pb === 0) {
+        return toSpawnSpecs(
+          highBpm
+            ? [{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]
+            : [{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }, { step: 3, kind: 'twin' }]
+        );
+      }
+      if (pb === 1) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 3) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      if (pb === 5) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      return [];
     }
-    // Bar 2: 5-hit Taiko DON-KA-DON-KA-HEAVY! + breath + 4-hit finish
-    if (pb === 3 || pb === 7) return [];
-    if (pb === 0 || pb === 1 || pb === 5) return pair('drone', -1, 1);
-    return down(pb === 2 || pb === 6 ? 'heavy' : 'drone', 0);
+    // Bar 2: Twin Taiko clusters
+    if (pb === 0) {
+      return toSpawnSpecs(
+        highBpm
+          ? [{ step: 0, kind: 'drone' }, { step: 2, kind: 'drone' }]
+          : [{ step: 0, kind: 'drone' }, { step: 1, kind: 'twin' }, { step: 2, kind: 'drone' }]
+      );
+    }
+    if (pb === 1) return toSpawnSpecs([{ step: 2, kind: 'twin' }]);
+    if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+    if (pb === 5) {
+      return toSpawnSpecs(
+        highBpm
+          ? [{ step: 0, kind: 'drone' }, { step: 2, kind: 'drone' }]
+          : [{ step: 0, kind: 'drone' }, { step: 1, kind: 'twin' }, { step: 2, kind: 'drone' }]
+      );
+    }
+    if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    return [];
   }
 
-  // ARCHETYPE 2 (Mau P Tech-House Brass)
+  // ARCHETYPE 2: AMSTERDAM LASER (Mau P Tresillo 3-3-2 club pocket)
   if (pid === 2) {
     if (barIndex === 0) {
-      if (pb === 3 || pb === 7) return [];
-      if (pb === 1 || pb === 5) return pair('drone', -1, 1);
-      return down(pb === 6 ? 'heavy' : 'drone', 0);
+      // beat 0 already spawned 'drop'; add .75 KA if Stage > 0 or Tresillo flow on beats 0..3
+      if (pb === 1) return toSpawnSpecs([{ step: 2, kind: 'drone' }]);
+      if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      if (pb === 3) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 3, kind: 'twin' }]);
+      if (pb === 5) return toSpawnSpecs([{ step: 2, kind: 'drone' }]);
+      if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      return [];
     }
     if (barIndex === 1) {
-      if (pb === 7) return [];
-      if (pb === 0 || pb === 2 || pb === 5) return pair('drone', 1, -1);
-      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+      if (pb === 0) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 3, kind: 'twin' }]);
+      if (pb === 1) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      if (pb === 4) {
+        return toSpawnSpecs(
+          highBpm
+            ? [{ step: 0, kind: 'drone' }, { step: 2, kind: 'drone' }]
+            : [{ step: 0, kind: 'drone' }, { step: 1, kind: 'twin' }, { step: 2, kind: 'drone' }]
+        );
+      }
+      if (pb === 5) return toSpawnSpecs([{ step: 2, kind: 'twin' }]);
+      if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      return [];
     }
-    // Bar 2: 7-hit club stream (beats 16..19) + breath + heavy finish
-    if (pb === 7) return [];
-    if (pb === 0 || pb === 1 || pb === 2 || pb === 5) return pair('drone', -1, 1);
-    return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+    // Bar 2: Double Tresillo -> 5-hit rush
+    if (pb === 0) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 3, kind: 'twin' }]);
+    if (pb === 1) return toSpawnSpecs([{ step: 2, kind: 'drone' }]);
+    if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+    if (pb === 5) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+    if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    return [];
   }
 
-  // ARCHETYPE 3 (Boris Minimal Pluck — Note pb=2 is quarter rest on s2, pb=7 is rest)
+  // ARCHETYPE 3: 4096 VECTOR (Reverse-gallop minimal micro-snaps)
   if (pid === 3) {
     if (barIndex === 0) {
-      if (pb === 4 || pb === 7) return [];
-      if (pb === 1 || pb === 5) return pair('drone', -1, 1);
-      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+      if (pb === 1) return toSpawnSpecs([{ step: 2, kind: 'twin' }]);
+      if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 3) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      if (pb === 4) {
+        return toSpawnSpecs(
+          highBpm ? [{ step: 0, kind: 'drone' }] : [{ step: 0, kind: 'drone' }, { step: 1, kind: 'twin' }]
+        );
+      }
+      if (pb === 5) {
+        return toSpawnSpecs(
+          highBpm ? [{ step: 0, kind: 'drone' }] : [{ step: 0, kind: 'drone' }, { step: 1, kind: 'twin' }]
+        );
+      }
+      if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      return [];
     }
     if (barIndex === 1) {
-      if (pb === 4 || pb === 7) return [];
-      if (pb === 0 || pb === 2 || pb === 5) return pair('drone', 1, -1);
-      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+      if (pb === 0) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 1) return toSpawnSpecs([{ step: 2, kind: 'twin' }]);
+      if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 3) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      if (pb === 4) {
+        return toSpawnSpecs(
+          highBpm
+            ? [{ step: 0, kind: 'drone' }, { step: 2, kind: 'drone' }]
+            : [{ step: 0, kind: 'drone' }, { step: 1, kind: 'twin' }, { step: 2, kind: 'drone' }]
+        );
+      }
+      if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      return [];
     }
-    // Bar 2: twin 5-hit minimal pluck runs (16..18 and 20..22)
-    if (pb === 3 || pb === 7) return [];
-    if (pb === 0 || pb === 1 || pb === 4 || pb === 5) return pair('drone', -1, 1);
-    return down(pb === 2 || pb === 6 ? 'heavy' : 'drone', 0);
+    // Bar 2
+    if (pb === 0) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+    if (pb === 1) {
+      return toSpawnSpecs(
+        highBpm
+          ? [{ step: 0, kind: 'drone' }, { step: 2, kind: 'drone' }]
+          : [{ step: 0, kind: 'drone' }, { step: 1, kind: 'twin' }, { step: 2, kind: 'drone' }]
+      );
+    }
+    if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 3, kind: 'twin' }]);
+    if (pb === 5) return toSpawnSpecs([{ step: 2, kind: 'drone' }]);
+    if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    return [];
   }
 
-  // ARCHETYPE 4 (Fred again.. UK Rave Anthem)
+  // ARCHETYPE 4: SABER EUPHORIA (Gallops + Climax 16th/8th saber bursts)
   if (pid === 4) {
     if (barIndex === 0) {
-      if (pb === 7) return [];
-      if (pb === 1 || pb === 5) return pair('drone', -1, 1);
-      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+      if (pb === 1) {
+        return toSpawnSpecs(
+          highBpm
+            ? [{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]
+            : [{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }, { step: 3, kind: 'twin' }]
+        );
+      }
+      if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 5) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      return [];
     }
     if (barIndex === 1) {
-      if (pb === 7) return [];
-      if (pb === 0 || pb === 2 || pb === 5) return pair('drone', 1, -1);
-      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+      if (pb === 0) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 3, kind: 'twin' }]);
+      if (pb === 1) return toSpawnSpecs([{ step: 2, kind: 'drone' }]);
+      if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 3) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 5) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+      if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+      return [];
     }
-    // Bar 2: 7-hit euphoric stream (16..19) + breath + heavy finish
-    if (pb === 7) return [];
-    if (pb === 0 || pb === 1 || pb === 2 || pb === 5) return pair('drone', -1, 1);
-    return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+    // Bar 2: Climax saber burst
+    if (pb === 0) {
+      return toSpawnSpecs(
+        highBpm
+          ? [{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]
+          : [
+              { step: 0, kind: 'drone' },
+              { step: 1, kind: 'twin' },
+              { step: 2, kind: 'drone' },
+              { step: 3, kind: 'twin' }
+            ]
+      );
+    }
+    if (pb === 1) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    if (pb === 3) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 3, kind: 'twin' }]);
+    if (pb === 4) return toSpawnSpecs([{ step: 2, kind: 'drone' }]);
+    if (pb === 5) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+    if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    return [];
   }
 
-  // ARCHETYPE 5 (303 Acid / Omega Psy Odyssey)
+  // ARCHETYPE 5: ACID OVERDRIVE (Fast playable Tresillo + alternating 8th streams)
   if (barIndex === 0) {
-    if (pb === 4 || pb === 7) return [];
-    if (pb === 1 || pb === 2 || pb === 5) return pair('drone', -1, 1);
-    return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+    if (pb === 1) return toSpawnSpecs([{ step: 2, kind: 'drone' }]);
+    if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+    if (pb === 3) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+    if (pb === 5) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+    if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    return [];
   }
   if (barIndex === 1) {
-    if (pb === 4 || pb === 7) return [];
-    if (pb === 0 || pb === 1 || pb === 2 || pb === 5) return pair('drone', 1, -1);
-    return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+    if (pb === 0) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+    if (pb === 1) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 3, kind: 'twin' }]);
+    if (pb === 2) return toSpawnSpecs([{ step: 2, kind: 'drone' }]);
+    if (pb === 3) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+    if (pb === 5) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+    if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+    return [];
   }
-  // Bar 2: 7-hit acid peak stream (16..19) + 4-hit finish
-  if (pb === 7) return [];
-  if (pb === 0 || pb === 1 || pb === 2 || pb === 5) return pair('drone', -1, 1);
-  return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+  // Bar 2
+  if (pb === 0) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+  if (pb === 1) return toSpawnSpecs([{ step: 2, kind: 'drone' }]);
+  if (pb === 2) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+  if (pb === 3) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+  if (pb === 4) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+  if (pb === 5) return toSpawnSpecs([{ step: 0, kind: 'drone' }, { step: 2, kind: 'twin' }]);
+  if (pb === 6) return toSpawnSpecs([{ step: 0, kind: 'heavy' }]);
+  return [];
 }
 
 export function computePulseHeroRank(score: number, stageReached: number, maxCombo: number): string {

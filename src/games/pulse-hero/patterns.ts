@@ -1,4 +1,4 @@
-import type { ClubSynthStyle, PsySubgenre } from '../../core/audio';
+import type { ClubSynthStyle, PsySubgenre, SequencedLeadVoice } from '../../core/audio';
 
 export type EnemyKind = 'drone' | 'twin' | 'heavy' | 'drop';
 export type BassMode =
@@ -29,6 +29,8 @@ export interface StageThemeSpec {
   subgenreLabel: string;
   artistVibe: string;
   synthStyle: ClubSynthStyle;
+  leadVoice: SequencedLeadVoice;
+  patternId: number;
   bassMode: BassMode;
   swingMs: number;
   symmetryFolds: number;
@@ -40,6 +42,7 @@ export interface StageThemeSpec {
   bgStyle: BgStyle;
   bassNotes: number[];
   chordRoots: [number, number, number, number];
+  leadNotes64: number[];
   jamMelody: number[];
   arpNotes: number[];
   cutoffBase: number;
@@ -55,315 +58,542 @@ export interface EnemySpawnSpec {
 
 export const BEATS_PER_STAGE = 32;
 
-const PHRYGIAN_DOM = [0, 1, 4, 5, 7, 8, 10];
-const HUNGARIAN_MINOR = [0, 2, 3, 6, 7, 8, 11];
+type StepToken = number | '-' | '.';
 
-function buildScalePattern(root: number, scale: number[], degrees: number[]): number[] {
-  return degrees.map((deg) => {
-    const oct = Math.floor(deg / scale.length);
-    const idx = ((deg % scale.length) + scale.length) % scale.length;
-    return root + oct * 12 + scale[idx];
-  });
+/**
+ * Expands a 64-step (16-beat, 16th-note) relative interval pattern into MIDI notes,
+ * sustain ties (-1), and rests (0).
+ */
+function compileHook64(rootMidi: number, tokens: StepToken[]): number[] {
+  const out = new Array<number>(64).fill(0);
+  for (let i = 0; i < 64; i++) {
+    const tok = tokens[i % tokens.length];
+    if (tok === '.') {
+      out[i] = 0;
+    } else if (tok === '-') {
+      out[i] = -1;
+    } else {
+      out[i] = Math.max(48, Math.min(84, rootMidi + tok));
+    }
+  }
+  return out;
 }
 
-const BASE_STAGES: Omit<StageThemeSpec, 'index'>[] = [
+/**
+ * Extracts 16 distinct non-rest lead pitches (>= 48) for stage summary & chart metadata.
+ */
+function extractJamMelody16(leadNotes64: number[], fallbackRoot: number): number[] {
+  const out: number[] = [];
+  for (let b = 0; b < 16; b++) {
+    const step0 = leadNotes64[b * 4];
+    const step2 = leadNotes64[b * 4 + 2];
+    const chosen = step0 > 0 ? step0 : step2 > 0 ? step2 : fallbackRoot;
+    out.push(Math.max(48, chosen));
+  }
+  return out;
+}
+
+// Archetype 0: SAMURAI TECHNO (Rhythm Doctor 1-1 vibe — crisp minor-pentatonic cyber-koto call & response)
+const HOOK_SAMURAI_TECHNO: StepToken[] = [
+  // Beats 0..3
+  0, '-', 7, '-',
+  0, '-', '.', '.',
+  3, '-', 0, '-',
+  -2, '-', '-', '.',
+  // Beats 4..7 (7th beat rests for dramatic count/echo!)
+  -5, '-', 0, '-',
+  0, '-', 3, '-',
+  7, '-', '-', '.',
+  '.', '.', '.', '.',
+  // Beats 8..11
+  0, '-', 5, '-',
+  7, '-', '.', '.',
+  3, '-', 5, '-',
+  3, '-', '-', '.',
+  // Beats 12..15
+  5, '-', 3, '-',
+  0, '-', -2, '-',
+  0, '-', '-', '.',
+  '.', '.', '.', '.'
+];
+
+// Archetype 1: SHADOW APPLE (Taiko Bad Apple!! — driving 8th-note minor scalar climb + octave peak)
+const HOOK_SHADOW_APPLE: StepToken[] = [
+  // Beats 0..3
+  0, '-', 2, '-',
+  3, '-', 5, '-',
+  7, '-', 12, '-',
+  10, '-', '-', '.',
+  // Beats 4..7
+  7, '-', 5, '-',
+  7, '-', 3, '-',
+  2, '-', '-', '.',
+  '.', '.', '.', '.',
+  // Beats 8..11
+  0, '-', 2, '-',
+  3, '-', 5, '-',
+  7, '-', 8, '-',
+  10, '-', '-', '.',
+  // Beats 12..15
+  12, '-', 10, '-',
+  7, '-', 5, '-',
+  3, '-', '-', '.',
+  '.', '.', '.', '.'
+];
+
+// Archetype 2: MAU P TECH-HOUSE BRASS (Gritty minor club syncopation with Phrygian sting)
+const HOOK_MAUP_BRASS: StepToken[] = [
+  // Beats 0..3
+  0, '-', 0, '-',
+  3, '-', 0, '-',
+  7, '-', 5, '-',
+  3, '-', '-', '.',
+  // Beats 4..7
+  0, '-', 1, '-',
+  0, '-', 3, '-',
+  7, '-', '-', '.',
+  '.', '.', '.', '.',
+  // Beats 8..11
+  0, '-', 3, '-',
+  5, '-', 3, '-',
+  7, '-', 10, '-',
+  7, '-', '-', '.',
+  // Beats 12..15
+  5, '-', 3, '-',
+  1, '-', 0, '-',
+  0, '-', '-', '.',
+  '.', '.', '.', '.'
+];
+
+// Archetype 3: BORIS BREJCHA MINIMAL PLUCK (Hypnotic octave bounce + minor 2nd/6th tension)
+const HOOK_BORIS_PLUCK: StepToken[] = [
+  // Beats 0..3
+  0, '-', 12, '-',
+  3, '-', 2, '-',
+  0, '-', '.', '.',
+  7, '-', '-', '.',
+  // Beats 4..7
+  8, '-', 7, '-',
+  5, '-', 3, '-',
+  2, '-', '-', '.',
+  '.', '.', '.', '.',
+  // Beats 8..11
+  0, '-', 3, '-',
+  7, '-', 10, '-',
+  12, '-', 10, '-',
+  7, '-', '-', '.',
+  // Beats 12..15
+  8, '-', 7, '-',
+  3, '-', 2, '-',
+  0, '-', '-', '.',
+  '.', '.', '.', '.'
+];
+
+// Archetype 4: FRED AGAIN.. EUPHORIA ANTHEM (Soaring UK rave m9 supersaw melody)
+const HOOK_FRED_ANTHEM: StepToken[] = [
+  // Beats 0..3
+  0, '-', 7, '-',
+  10, '-', 7, '-',
+  3, '-', 5, '-',
+  7, '-', '-', '.',
+  // Beats 4..7
+  12, '-', 10, '-',
+  7, '-', 5, '-',
+  3, '-', '-', '.',
+  '.', '.', '.', '.',
+  // Beats 8..11
+  -2, '-', 3, '-',
+  7, '-', 10, '-',
+  14, '-', 12, '-',
+  10, '-', '-', '.',
+  // Beats 12..15
+  7, '-', 5, '-',
+  3, '-', 2, '-',
+  0, '-', '-', '.',
+  '.', '.', '.', '.'
+];
+
+// Archetype 5: 303 ACID / PSY ODYSSEY (Phrygian Dominant razor rave lead)
+const HOOK_ACID_PSY: StepToken[] = [
+  // Beats 0..3
+  0, '-', 1, '-',
+  4, '-', 1, '-',
+  7, '-', 5, '-',
+  4, '-', 1, '-',
+  // Beats 4..7
+  0, '-', 7, '-',
+  8, '-', 7, '-',
+  12, '-', '-', '.',
+  '.', '.', '.', '.',
+  // Beats 8..11
+  0, '-', 4, '-',
+  7, '-', 8, '-',
+  10, '-', 8, '-',
+  7, '-', '-', '.',
+  // Beats 12..15
+  5, '-', 4, '-',
+  1, '-', 4, '-',
+  0, '-', '-', '.',
+  '.', '.', '.', '.'
+];
+
+const HOOK_TEMPLATES: StepToken[][] = [
+  HOOK_SAMURAI_TECHNO,
+  HOOK_SHADOW_APPLE,
+  HOOK_MAUP_BRASS,
+  HOOK_BORIS_PLUCK,
+  HOOK_FRED_ANTHEM,
+  HOOK_ACID_PSY
+];
+
+const ARCHETYPE_VOICES: SequencedLeadVoice[] = [
+  'samurai_tech',
+  'euro_apple',
+  'maup_brass',
+  'boris_pluck',
+  'fred_anthem',
+  'acid_psy'
+];
+
+interface StageBlueprint {
+  bpm: number;
+  codeName: string;
+  titleKo: string;
+  titleEn: string;
+  subgenre: PsySubgenre;
+  subgenreLabel: string;
+  artistVibe: string;
+  synthStyle: ClubSynthStyle;
+  leadVoice: SequencedLeadVoice;
+  patternId: number;
+  bassMode: BassMode;
+  swingMs: number;
+  symmetryFolds: number;
+  fmRatio: number;
+  primary: string;
+  secondary: string;
+  bgTop: string;
+  bgBottom: string;
+  bgStyle: BgStyle;
+  rootMidi: number;
+  bassNotes: number[];
+  chordRoots: [number, number, number, number];
+  arpNotes: number[];
+  cutoffBase: number;
+}
+
+const STAGE_BLUEPRINTS: StageBlueprint[] = [
   {
-    bpm: 126,
+    bpm: 128,
     codeName: 'STAGE 01',
+    titleKo: '사무라이 테크노',
+    titleEn: 'SAMURAI TECHNO',
+    subgenre: 'techno',
+    subgenreLabel: 'CYBER KOTO GROOVE',
+    artistVibe: 'RHYTHM DOCTOR',
+    synthStyle: 'maup_stab',
+    leadVoice: 'samurai_tech',
+    patternId: 0,
+    bassMode: 'maup_glide',
+    swingMs: 10,
+    symmetryFolds: 6,
+    fmRatio: 2.0,
+    primary: '#ff3366',
+    secondary: '#00f5d4',
+    bgTop: '#060818',
+    bgBottom: '#131636',
+    bgStyle: 'grid',
+    rootMidi: 69, // A4
+    bassNotes: [33, 33, 33, 33, 36, 33, 31, 33, 33, 33, 40, 38, 36, 33, 31, 28],
+    chordRoots: [45, 43, 41, 43],
+    arpNotes: [57, 60, 64, 60, 55, 59, 62, 59, 53, 57, 60, 57, 55, 59, 64, 59],
+    cutoffBase: 1450
+  },
+  {
+    bpm: 134,
+    codeName: 'STAGE 02',
+    titleKo: '섀도우 애플 레이브',
+    titleEn: 'SHADOW APPLE RAVE',
+    subgenre: 'fullon',
+    subgenreLabel: 'EURO-TECHNO DRIVE',
+    artistVibe: 'BAD APPLE!!',
+    synthStyle: 'psy_hybrid',
+    leadVoice: 'euro_apple',
+    patternId: 1,
+    bassMode: 'goa_octave',
+    swingMs: 4,
+    symmetryFolds: 8,
+    fmRatio: 2.0,
+    primary: '#f43f5e',
+    secondary: '#38bdf8',
+    bgTop: '#0a0718',
+    bgBottom: '#220f38',
+    bgStyle: 'mandala',
+    rootMidi: 66, // F#4
+    bassNotes: [30, 42, 30, 42, 32, 44, 33, 45, 35, 47, 33, 45, 32, 44, 30, 42],
+    chordRoots: [42, 44, 45, 47],
+    arpNotes: [54, 57, 61, 66, 56, 59, 63, 68, 57, 61, 64, 69, 59, 63, 66, 71],
+    cutoffBase: 1680
+  },
+  {
+    bpm: 138,
+    codeName: 'STAGE 03',
     titleKo: '암스테르담 애프터아워스',
     titleEn: 'AMSTERDAM AFTERHOURS',
     subgenre: 'techno',
     subgenreLabel: 'MAU P TECH-HOUSE',
     artistVibe: 'MAU P',
     synthStyle: 'maup_stab',
+    leadVoice: 'maup_brass',
+    patternId: 2,
     bassMode: 'maup_glide',
-    swingMs: 13,
+    swingMs: 12,
     symmetryFolds: 6,
     fmRatio: 1.5,
     primary: '#00f5d4',
     secondary: '#3b82f6',
-    bgTop: '#050817',
-    bgBottom: '#0b1838',
-    bgStyle: 'grid',
-    // F# Minor gritty tech-house bassline
-    bassNotes: [30, 30, 30, 31, 30, 30, 33, 28, 30, 30, 30, 31, 37, 35, 33, 28],
-    chordRoots: [42, 43, 45, 40],
-    jamMelody: [54, 54, 55, 54, 57, 55, 54, 52, 54, 54, 55, 54, 61, 59, 57, 54],
-    arpNotes: [54, 57, 61, 57, 55, 59, 62, 59, 57, 61, 64, 61, 52, 55, 59, 55],
-    cutoffBase: 1180
+    bgTop: '#050919',
+    bgBottom: '#0d2240',
+    bgStyle: 'rain',
+    rootMidi: 67, // G4
+    bassNotes: [31, 31, 31, 32, 31, 31, 34, 29, 31, 31, 38, 36, 34, 32, 31, 29],
+    chordRoots: [43, 44, 46, 41],
+    arpNotes: [55, 58, 62, 58, 56, 60, 63, 60, 58, 62, 65, 62, 53, 56, 60, 56],
+    cutoffBase: 1520
   },
   {
-    bpm: 128,
-    codeName: 'STAGE 02',
+    bpm: 142,
+    codeName: 'STAGE 04',
     titleKo: '퍼플 하이테크 미니멀',
     titleEn: 'PURPLE MINIMAL',
     subgenre: 'prog_psy',
     subgenreLabel: 'BORIS HIGH-TECH MINIMAL',
     artistVibe: 'BORIS BREJCHA',
     synthStyle: 'boris_minimal',
+    leadVoice: 'boris_pluck',
+    patternId: 3,
     bassMode: 'boris_minimal',
-    swingMs: 8,
-    symmetryFolds: 8,
+    swingMs: 6,
+    symmetryFolds: 10,
     fmRatio: 2.0,
     primary: '#c084fc',
     secondary: '#00f5d4',
-    bgTop: '#100621',
-    bgBottom: '#240c3d',
-    bgStyle: 'mandala',
-    // D Minor bouncy minimal growl
+    bgTop: '#110624',
+    bgBottom: '#290d44',
+    bgStyle: 'vortex',
+    rootMidi: 62, // D4
     bassNotes: [26, 38, 26, 26, 29, 38, 28, 26, 26, 38, 33, 26, 34, 38, 36, 33],
     chordRoots: [38, 41, 45, 46],
-    jamMelody: [62, 62, 65, 64, 62, 57, 58, 60, 62, 62, 65, 64, 69, 65, 64, 62],
     arpNotes: [50, 57, 62, 57, 53, 57, 65, 57, 55, 62, 69, 62, 58, 62, 65, 62],
-    cutoffBase: 1450
+    cutoffBase: 1740
   },
   {
-    bpm: 132,
-    codeName: 'STAGE 03',
-    titleKo: '보일러 룸블',
-    titleEn: 'BOILER RUMBLE',
-    subgenre: 'techno',
-    subgenreLabel: 'FRED AGAIN UK CLUB',
+    bpm: 145,
+    codeName: 'STAGE 05',
+    titleKo: '턴 온 더 라이츠',
+    titleEn: 'TURN ON THE LIGHTS',
+    subgenre: 'fullon',
+    subgenreLabel: 'FRED AGAIN UK RAVE',
     artistVibe: 'FRED AGAIN..',
     synthStyle: 'fred_euphoria',
+    leadVoice: 'fred_anthem',
+    patternId: 4,
     bassMode: 'fred_rumble',
-    swingMs: 14,
-    symmetryFolds: 6,
-    fmRatio: 1.5,
-    primary: '#38bdf8',
-    secondary: '#f472b6',
-    bgTop: '#060c21',
-    bgBottom: '#1a123b',
-    bgStyle: 'rain',
-    // A Minor 9 emotional UK sub-knock
-    bassNotes: [33, 33, 33, 36, 33, 33, 40, 31, 33, 33, 36, 38, 33, 31, 29, 31],
-    chordRoots: [45, 41, 48, 43],
-    jamMelody: [57, 60, 64, 62, 60, 55, 57, 60, 57, 60, 64, 67, 64, 62, 60, 57],
-    arpNotes: [57, 64, 67, 64, 53, 60, 64, 60, 60, 67, 71, 67, 55, 62, 67, 62],
-    cutoffBase: 1120
-  },
-  {
-    bpm: 136,
-    codeName: 'STAGE 04',
-    titleKo: '메트로 웨어하우스',
-    titleEn: 'METRO WAREHOUSE',
-    subgenre: 'acid',
-    subgenreLabel: 'PEAK-TIME RAVE STABS',
-    artistVibe: 'MAU P',
-    synthStyle: 'maup_stab',
-    bassMode: 'maup_glide',
-    swingMs: 12,
+    swingMs: 11,
     symmetryFolds: 8,
     fmRatio: 2.0,
-    primary: '#ff2e93',
-    secondary: '#fde047',
-    bgTop: '#17051a',
-    bgBottom: '#330c29',
-    bgStyle: 'vortex',
-    // G Minor warehouse horn drops
-    bassNotes: [31, 31, 32, 31, 34, 32, 31, 29, 31, 31, 38, 31, 36, 34, 31, 29],
-    chordRoots: [43, 44, 46, 41],
-    jamMelody: [55, 55, 56, 55, 58, 56, 55, 53, 55, 55, 58, 62, 60, 58, 55, 53],
-    arpNotes: [55, 58, 62, 58, 56, 60, 63, 60, 58, 62, 65, 62, 53, 56, 60, 56],
-    cutoffBase: 1480
+    primary: '#38bdf8',
+    secondary: '#f472b6',
+    bgTop: '#070f26',
+    bgBottom: '#261442',
+    bgStyle: 'kaleidoscope',
+    rootMidi: 60, // C4
+    bassNotes: [24, 24, 24, 27, 24, 24, 31, 22, 24, 27, 31, 29, 24, 22, 20, 22],
+    chordRoots: [36, 44, 43, 46],
+    arpNotes: [48, 55, 58, 55, 51, 58, 62, 58, 55, 62, 65, 62, 53, 60, 63, 60],
+    cutoffBase: 1620
   },
   {
-    bpm: 140,
-    codeName: 'STAGE 05',
+    bpm: 148,
+    codeName: 'STAGE 06',
+    titleKo: '베를린 하드그루브',
+    titleEn: 'BERLIN HARDGROOVE',
+    subgenre: 'techno',
+    subgenreLabel: '909 WAREHOUSE TECH',
+    artistVibe: 'MAU P',
+    synthStyle: 'maup_stab',
+    leadVoice: 'maup_brass',
+    patternId: 2,
+    bassMode: 'offbeat',
+    swingMs: 8,
+    symmetryFolds: 8,
+    fmRatio: 2.5,
+    primary: '#facc15',
+    secondary: '#ff2e93',
+    bgTop: '#1a0a07',
+    bgBottom: '#391313',
+    bgStyle: 'glitch',
+    rootMidi: 65, // F4
+    bassNotes: [29, 29, 41, 29, 32, 41, 34, 29, 29, 41, 36, 29, 39, 36, 32, 29],
+    chordRoots: [41, 44, 48, 46],
+    arpNotes: [53, 60, 63, 60, 56, 63, 67, 63, 60, 67, 70, 67, 58, 65, 68, 65],
+    cutoffBase: 1860
+  },
+  {
+    bpm: 152,
+    codeName: 'STAGE 07',
     titleKo: '그래비티 마스크',
     titleEn: 'GRAVITY MASK',
     subgenre: 'goa',
     subgenreLabel: 'DARK MINIMAL EUPHORIA',
     artistVibe: 'BORIS BREJCHA',
     synthStyle: 'boris_minimal',
+    leadVoice: 'boris_pluck',
+    patternId: 3,
     bassMode: 'boris_minimal',
-    swingMs: 7,
+    swingMs: 5,
     symmetryFolds: 10,
     fmRatio: 2.5,
     primary: '#a3e635',
     secondary: '#00f5d4',
-    bgTop: '#061712',
-    bgBottom: '#0e3226',
-    bgStyle: 'kaleidoscope',
-    // E Minor euphoric minimal delay motif
+    bgTop: '#061813',
+    bgBottom: '#103628',
+    bgStyle: 'spores',
+    rootMidi: 64, // E4
     bassNotes: [28, 40, 28, 28, 31, 40, 30, 28, 28, 40, 35, 28, 36, 40, 35, 31],
     chordRoots: [40, 48, 43, 47],
-    jamMelody: [64, 64, 67, 66, 64, 59, 60, 62, 64, 64, 67, 66, 71, 67, 66, 64],
     arpNotes: [52, 59, 64, 59, 55, 62, 67, 62, 57, 64, 69, 64, 59, 66, 71, 66],
-    cutoffBase: 1620
+    cutoffBase: 1940
   },
   {
-    bpm: 144,
-    codeName: 'STAGE 06',
-    titleKo: '턴 온 더 라이츠',
-    titleEn: 'TURN ON THE LIGHTS',
+    bpm: 156,
+    codeName: 'STAGE 08',
+    titleKo: '보일러 유포리아',
+    titleEn: 'BOILER EUPHORIA',
     subgenre: 'fullon',
-    subgenreLabel: 'EUPHORIC RAVE ANTHEM',
+    subgenreLabel: 'UK RAVE ANTHEM',
     artistVibe: 'FRED AGAIN..',
     synthStyle: 'fred_euphoria',
+    leadVoice: 'fred_anthem',
+    patternId: 4,
     bassMode: 'fred_rumble',
-    swingMs: 11,
+    swingMs: 8,
     symmetryFolds: 10,
     fmRatio: 2.0,
     primary: '#fb7185',
     secondary: '#38bdf8',
     bgTop: '#16071c',
-    bgBottom: '#2d123a',
+    bgBottom: '#311340',
     bgStyle: 'mandala',
-    // F Minor 9 soaring rave progression
-    bassNotes: [29, 29, 29, 32, 29, 29, 36, 27, 29, 32, 36, 34, 29, 27, 25, 27],
-    chordRoots: [41, 37, 44, 39],
-    jamMelody: [53, 56, 60, 58, 56, 51, 53, 56, 53, 56, 60, 63, 60, 58, 56, 53],
-    arpNotes: [53, 60, 63, 60, 49, 56, 60, 56, 56, 63, 67, 63, 51, 58, 63, 58],
-    cutoffBase: 1520
+    rootMidi: 63, // Eb4
+    bassNotes: [27, 27, 27, 30, 27, 27, 34, 25, 27, 30, 34, 32, 27, 25, 23, 25],
+    chordRoots: [39, 47, 46, 49],
+    arpNotes: [51, 58, 61, 58, 54, 61, 65, 61, 58, 65, 68, 65, 56, 63, 66, 63],
+    cutoffBase: 1980
   },
   {
-    bpm: 148,
-    codeName: 'STAGE 07',
-    titleKo: '베를린 하드그루브',
-    titleEn: 'BERLIN HARDGROOVE',
-    subgenre: 'techno',
-    subgenreLabel: '909 TRIBAL TECHNO',
-    artistVibe: 'MAU P',
-    synthStyle: 'maup_stab',
-    bassMode: 'offbeat',
-    swingMs: 10,
-    symmetryFolds: 8,
-    fmRatio: 2.5,
-    primary: '#facc15',
-    secondary: '#ff2e93',
-    bgTop: '#1a0a07',
-    bgBottom: '#361311',
-    bgStyle: 'glitch',
-    // C Minor tribal warehouse groove
-    bassNotes: [24, 24, 36, 24, 27, 36, 29, 24, 24, 36, 31, 24, 34, 31, 27, 24],
-    chordRoots: [36, 39, 43, 46],
-    jamMelody: [48, 48, 51, 48, 55, 53, 51, 48, 48, 51, 55, 58, 55, 53, 51, 48],
-    arpNotes: [48, 55, 58, 55, 51, 58, 62, 58, 55, 62, 65, 62, 53, 60, 63, 60],
-    cutoffBase: 1750
-  },
-  {
-    bpm: 153,
-    codeName: 'STAGE 08',
-    titleKo: '303 애시드 리액터',
-    titleEn: '303 ACID REACTOR',
-    subgenre: 'acid',
-    subgenreLabel: 'PEAK ACID WAREHOUSE',
-    artistVibe: 'ACID TECHNO',
-    synthStyle: 'acid_warehouse',
-    bassMode: 'goa_octave',
-    swingMs: 6,
-    symmetryFolds: 12,
-    fmRatio: 3.0,
-    primary: '#2dd4bf',
-    secondary: '#facc15',
-    bgTop: '#051618',
-    bgBottom: '#0d2e29',
-    bgStyle: 'spores',
-    // E Phrygian distorted 303 slide
-    bassNotes: [28, 40, 29, 28, 31, 40, 34, 28, 28, 40, 33, 28, 35, 34, 31, 29],
-    chordRoots: [40, 41, 46, 40],
-    jamMelody: [52, 53, 52, 55, 52, 58, 57, 53, 52, 53, 55, 59, 57, 55, 53, 52],
-    arpNotes: [52, 59, 64, 59, 53, 60, 65, 60, 55, 62, 67, 62, 52, 59, 64, 59],
-    cutoffBase: 1920
-  },
-  {
-    bpm: 158,
+    bpm: 162,
     codeName: 'STAGE 09',
-    titleKo: '스페이스 다이버',
-    titleEn: 'SPACE DIVER',
-    subgenre: 'fullon',
-    subgenreLabel: 'MINIMAL PSY-TECHNO',
-    artistVibe: 'BORIS x PSY',
-    synthStyle: 'psy_hybrid',
-    bassMode: 'fullon_gallop',
-    swingMs: 5,
-    symmetryFolds: 10,
-    fmRatio: 3.0,
-    primary: '#f472b6',
-    secondary: '#22d3ee',
-    bgTop: '#160722',
-    bgBottom: '#0e243a',
-    bgStyle: 'vortex',
-    // F# Phrygian Dominant K-B-B-B dark minimal psy
-    bassNotes: [30, 42, 31, 30, 34, 42, 35, 30, 30, 42, 37, 30, 38, 42, 37, 34],
-    chordRoots: [42, 43, 49, 42],
-    jamMelody: [54, 55, 58, 54, 61, 59, 58, 55, 54, 55, 58, 61, 64, 61, 58, 55],
-    arpNotes: [54, 61, 64, 61, 55, 62, 66, 62, 58, 64, 69, 64, 54, 61, 66, 61],
-    cutoffBase: 2050
-  },
-  {
-    bpm: 164,
-    codeName: 'STAGE 10',
-    titleKo: '어웨이크닝스 메인룸',
-    titleEn: 'AWAKENINGS MAINROOM',
-    subgenre: 'darkpsy',
-    subgenreLabel: 'HARD RAVE HOOVER',
-    artistVibe: 'HARD TECHNO',
+    titleKo: '사이버 사무라이 II',
+    titleEn: 'CYBER SAMURAI II',
+    subgenre: 'techno',
+    subgenreLabel: 'HYPER KOTO TECHNO',
+    artistVibe: 'SAMURAI II',
     synthStyle: 'acid_warehouse',
-    bassMode: 'hitech_fm',
-    swingMs: 4,
-    symmetryFolds: 12,
-    fmRatio: 3.5,
-    primary: '#ef4444',
-    secondary: '#fde047',
-    bgTop: '#180408',
-    bgBottom: '#33081a',
-    bgStyle: 'glitch',
-    // Bb Minor hard rave hoover
-    bassNotes: [34, 46, 36, 37, 41, 46, 39, 34, 34, 41, 42, 39, 41, 46, 37, 36],
-    chordRoots: [46, 49, 53, 46],
-    jamMelody: [58, 58, 61, 60, 58, 53, 54, 56, 58, 58, 61, 65, 63, 61, 58, 56],
-    arpNotes: [58, 65, 68, 65, 60, 67, 70, 67, 61, 68, 72, 68, 58, 65, 70, 65],
-    cutoffBase: 2220
-  },
-  {
-    bpm: 170,
-    codeName: 'STAGE 11',
-    titleKo: '다크 고아 볼텍스',
-    titleEn: 'DARK GOA VORTEX',
-    subgenre: 'hitech',
-    subgenreLabel: 'CYBER PSY-RAVE',
-    artistVibe: 'PSYTRANCE',
-    synthStyle: 'psy_hybrid',
-    bassMode: 'goa_octave',
+    leadVoice: 'samurai_tech',
+    patternId: 0,
+    bassMode: 'fullon_gallop',
     swingMs: 4,
     symmetryFolds: 12,
     fmRatio: 3.0,
     primary: '#22d3ee',
     secondary: '#ff2e93',
-    bgTop: '#06091e',
-    bgBottom: '#1c0f3c',
+    bgTop: '#050b1f',
+    bgBottom: '#1c1240',
     bgStyle: 'hyperspace',
-    bassNotes: [26, 38, 27, 26, 30, 38, 31, 26, 26, 38, 33, 26, 34, 38, 33, 30],
-    chordRoots: [38, 39, 45, 38],
-    jamMelody: buildScalePattern(50, PHRYGIAN_DOM, [0, 1, 2, 4, 5, 4, 2, 1, 4, 5, 7, 5, 4, 2, 1, 0]),
-    arpNotes: buildScalePattern(50, PHRYGIAN_DOM, [0, 4, 7, 4, 1, 5, 8, 5, 2, 6, 9, 6, 0, 4, 7, 4]),
-    cutoffBase: 2380
+    rootMidi: 71, // B4
+    bassNotes: [35, 35, 47, 35, 38, 47, 40, 35, 35, 47, 42, 35, 43, 47, 40, 38],
+    chordRoots: [47, 45, 43, 45],
+    arpNotes: [59, 62, 66, 62, 57, 61, 64, 61, 55, 59, 62, 59, 57, 61, 66, 61],
+    cutoffBase: 2150
   },
   {
-    bpm: 176,
-    codeName: 'STAGE 12',
-    titleKo: '오메가 클럽 오디세이',
-    titleEn: 'OMEGA CLUB ODYSSEY',
-    subgenre: 'hitech',
-    subgenreLabel: 'HYPERSPACE TECHNO',
-    artistVibe: 'CLUB ODYSSEY',
-    synthStyle: 'maup_stab',
-    bassMode: 'hitech_fm',
-    swingMs: 5,
+    bpm: 168,
+    codeName: 'STAGE 10',
+    titleKo: '303 애시드 리액터',
+    titleEn: '303 ACID REACTOR',
+    subgenre: 'acid',
+    subgenreLabel: 'PEAK ACID WAREHOUSE',
+    artistVibe: 'ACID 303',
+    synthStyle: 'acid_warehouse',
+    leadVoice: 'acid_psy',
+    patternId: 5,
+    bassMode: 'goa_octave',
+    swingMs: 4,
     symmetryFolds: 12,
-    fmRatio: 2.5,
+    fmRatio: 3.0,
+    primary: '#2dd4bf',
+    secondary: '#facc15',
+    bgTop: '#051618',
+    bgBottom: '#0e322b',
+    bgStyle: 'vortex',
+    rootMidi: 64, // E4 Phrygian
+    bassNotes: [28, 40, 29, 28, 31, 40, 34, 28, 28, 40, 33, 28, 35, 34, 31, 29],
+    chordRoots: [40, 41, 46, 40],
+    arpNotes: [52, 59, 64, 59, 53, 60, 65, 60, 55, 62, 67, 62, 52, 59, 64, 59],
+    cutoffBase: 2280
+  },
+  {
+    bpm: 174,
+    codeName: 'STAGE 11',
+    titleKo: '스페이스 다이버 싸이',
+    titleEn: 'SPACE DIVER PSY',
+    subgenre: 'darkpsy',
+    subgenreLabel: 'HI-TECH EURO PSY',
+    artistVibe: 'SHADOW PSY',
+    synthStyle: 'psy_hybrid',
+    leadVoice: 'euro_apple',
+    patternId: 1,
+    bassMode: 'fullon_gallop',
+    swingMs: 4,
+    symmetryFolds: 12,
+    fmRatio: 3.5,
+    primary: '#f472b6',
+    secondary: '#22d3ee',
+    bgTop: '#160722',
+    bgBottom: '#0f2840',
+    bgStyle: 'kaleidoscope',
+    rootMidi: 68, // G#4
+    bassNotes: [32, 44, 33, 32, 36, 44, 37, 32, 32, 44, 39, 32, 40, 44, 39, 36],
+    chordRoots: [44, 45, 51, 44],
+    arpNotes: [56, 63, 66, 63, 57, 64, 68, 64, 60, 66, 71, 66, 56, 63, 68, 63],
+    cutoffBase: 2420
+  },
+  {
+    bpm: 180,
+    codeName: 'STAGE 12',
+    titleKo: '오메가 리듬 오디세이',
+    titleEn: 'OMEGA RHYTHM ODYSSEY',
+    subgenre: 'hitech',
+    subgenreLabel: 'HYPERSPACE PSY-TECHNO',
+    artistVibe: 'CLUB ODYSSEY',
+    synthStyle: 'acid_warehouse',
+    leadVoice: 'acid_psy',
+    patternId: 5,
+    bassMode: 'hitech_fm',
+    swingMs: 4,
+    symmetryFolds: 12,
+    fmRatio: 3.5,
     primary: '#fde047',
     secondary: '#00f5d4',
     bgTop: '#09091f',
-    bgBottom: '#241145',
-    bgStyle: 'kaleidoscope',
-    bassNotes: [24, 36, 26, 27, 30, 36, 31, 24, 24, 32, 35, 31, 30, 36, 27, 26],
-    chordRoots: [36, 38, 39, 43],
-    jamMelody: buildScalePattern(48, HUNGARIAN_MINOR, [0, 2, 3, 6, 4, 3, 2, 0, 3, 4, 6, 7, 6, 4, 3, 0]),
-    arpNotes: buildScalePattern(48, HUNGARIAN_MINOR, [0, 4, 7, 4, 2, 6, 9, 6, 3, 7, 10, 7, 0, 4, 7, 4]),
-    cutoffBase: 2520
+    bgBottom: '#261248',
+    bgStyle: 'hyperspace',
+    rootMidi: 61, // C#4
+    bassNotes: [25, 37, 27, 28, 31, 37, 32, 25, 25, 33, 36, 32, 31, 37, 28, 27],
+    chordRoots: [37, 39, 40, 44],
+    arpNotes: [49, 56, 61, 56, 50, 57, 62, 57, 52, 59, 64, 59, 49, 56, 61, 56],
+    cutoffBase: 2560
   }
 ];
 
@@ -412,22 +642,52 @@ const INFINITE_SUBGENRES: Array<{ subgenre: PsySubgenre; label: string }> = [
 
 export function getStageSpec(stageIndex: number): StageThemeSpec {
   const safeIdx = Math.max(0, Math.floor(stageIndex));
-  if (safeIdx < BASE_STAGES.length) {
-    return { index: safeIdx, ...BASE_STAGES[safeIdx] };
+  if (safeIdx < STAGE_BLUEPRINTS.length) {
+    const bp = STAGE_BLUEPRINTS[safeIdx];
+    const leadNotes64 = compileHook64(bp.rootMidi, HOOK_TEMPLATES[bp.patternId % HOOK_TEMPLATES.length]);
+    return {
+      index: safeIdx,
+      bpm: bp.bpm,
+      codeName: bp.codeName,
+      titleKo: bp.titleKo,
+      titleEn: bp.titleEn,
+      subgenre: bp.subgenre,
+      subgenreLabel: bp.subgenreLabel,
+      artistVibe: bp.artistVibe,
+      synthStyle: bp.synthStyle,
+      leadVoice: bp.leadVoice,
+      patternId: bp.patternId,
+      bassMode: bp.bassMode,
+      swingMs: bp.swingMs,
+      symmetryFolds: bp.symmetryFolds,
+      fmRatio: bp.fmRatio,
+      primary: bp.primary,
+      secondary: bp.secondary,
+      bgTop: bp.bgTop,
+      bgBottom: bp.bgBottom,
+      bgStyle: bp.bgStyle,
+      bassNotes: bp.bassNotes,
+      chordRoots: bp.chordRoots,
+      leadNotes64,
+      jamMelody: extractJamMelody16(leadNotes64, bp.rootMidi),
+      arpNotes: bp.arpNotes,
+      cutoffBase: bp.cutoffBase
+    };
   }
 
-  const extra = safeIdx - (BASE_STAGES.length - 1);
-  const bpm = Math.min(196, 176 + extra * 3);
-  const rootMidi = 36 + ((safeIdx * 5) % 12);
-  const useHungarian = safeIdx % 2 === 1;
-  const scale = useHungarian ? HUNGARIAN_MINOR : PHRYGIAN_DOM;
+  const extra = safeIdx - (STAGE_BLUEPRINTS.length - 1);
+  const bpm = Math.min(196, 180 + extra * 2);
+  const patternId = safeIdx % HOOK_TEMPLATES.length;
+  const leadVoice = ARCHETYPE_VOICES[patternId];
+  // Rotate musical keys cleanly across stages 12..25+ in bright lead register (MIDI 57..68)
+  const rootMidi = 57 + ((safeIdx * 5) % 12);
+  const bassRoot = rootMidi - 36;
+  const leadNotes64 = compileHook64(rootMidi, HOOK_TEMPLATES[patternId]);
 
-  const degreeShift = (safeIdx * 3) % 7;
-  const melodyDegrees = [0, 0, 1, 0, 4, 2, 1, 0, 0, 2, 4, 5, 4, 2, 1, 0].map(
-    (d) => d + degreeShift
-  );
-  const arpDegrees = [0, 4, 7, 1, 5, 8, 2, 7, 0, 6, 4, 9, 7, 4, 2, 1].map((d) => d + (safeIdx % 3));
-  const bassDegrees = [0, 7, 1, 0, 4, 7, 5, 0, 0, 7, 6, 0, 4, 7, 2, 1];
+  const bassIntervals = [0, 12, 1, 0, 5, 12, 7, 0, 0, 12, 8, 0, 10, 12, 7, 3];
+  const arpIntervals = [0, 3, 7, 12, 1, 5, 8, 13, 3, 7, 10, 15, 0, 5, 7, 12];
+  const bassNotes = bassIntervals.map((iv) => bassRoot + iv);
+  const arpNotes = arpIntervals.map((iv) => rootMidi - 12 + iv);
 
   const pal = INFINITE_PALETTES[safeIdx % INFINITE_PALETTES.length];
   const genre = INFINITE_SUBGENRES[safeIdx % INFINITE_SUBGENRES.length];
@@ -447,8 +707,10 @@ export function getStageSpec(stageIndex: number): StageThemeSpec {
     subgenreLabel: genre.label,
     artistVibe: 'CLUB ODYSSEY',
     synthStyle,
+    leadVoice,
+    patternId,
     bassMode,
-    swingMs: synthStyle === 'maup_stab' || synthStyle === 'fred_euphoria' ? 10 : 5,
+    swingMs: 4,
     symmetryFolds: foldsList[safeIdx % foldsList.length],
     fmRatio: fmList[safeIdx % fmList.length],
     primary: pal.primary,
@@ -456,12 +718,69 @@ export function getStageSpec(stageIndex: number): StageThemeSpec {
     bgTop: pal.bgTop,
     bgBottom: pal.bgBottom,
     bgStyle,
-    bassNotes: buildScalePattern(rootMidi - 12, scale, bassDegrees),
-    chordRoots: [rootMidi, rootMidi + scale[1], rootMidi + scale[4], rootMidi + scale[3]],
-    // Keep jamMelody in rich mid club register (MIDI 48..67)
-    jamMelody: buildScalePattern(rootMidi + 12, scale, melodyDegrees),
-    arpNotes: buildScalePattern(rootMidi + 12, scale, arpDegrees),
-    cutoffBase: Math.min(2800, 2200 + extra * 60)
+    bassNotes,
+    chordRoots: [bassRoot + 12, bassRoot + 13, bassRoot + 17, bassRoot + 15],
+    leadNotes64,
+    jamMelody: extractJamMelody16(leadNotes64, rootMidi),
+    arpNotes,
+    cutoffBase: Math.min(2850, 2400 + extra * 50)
+  };
+}
+
+/**
+ * Returns the sequenced lead note at any 16th-note step in a 32-beat stage,
+ * guaranteed to emit an onset (> 0 MIDI) on every beat/half-beat where a target spawns.
+ */
+export function getLeadNoteAtStep(
+  stage: StageThemeSpec,
+  localBeat: number,
+  stepInBeat: number
+): { midi: number; holdSteps: number; accent: boolean } | null {
+  const b = ((localBeat % BEATS_PER_STAGE) + BEATS_PER_STAGE) % BEATS_PER_STAGE;
+  const s = ((stepInBeat % 4) + 4) % 4;
+
+  // Pre-Drop Vacuum on Beat 31: total melodic silence before Beat 0 Drop!
+  if (b === 31) return null;
+
+  // Bar 3 Build-up (beats 24..30): rising tension synth synchronized 1:1 with build targets
+  if (b >= 24 && b <= 30) {
+    let buildRoot = stage.chordRoots[3] + 12;
+    while (buildRoot < 56) buildRoot += 12;
+    while (buildRoot > 72) buildRoot -= 12;
+
+    if (b === 24 && s === 0) return { midi: buildRoot, holdSteps: 2, accent: true };
+    if (b === 26 && s === 0) return { midi: buildRoot + 3, holdSteps: 2, accent: true };
+    if (b === 28 && s === 0) return { midi: buildRoot + 7, holdSteps: 2, accent: true };
+    if (b === 29 && s === 0) return { midi: buildRoot + 7, holdSteps: 2, accent: false };
+    if (b === 30 && s === 0) return { midi: buildRoot + 10, holdSteps: 2, accent: true };
+    if (b === 30 && s === 2 && stage.index >= 1) {
+      return { midi: buildRoot + 12, holdSteps: 2, accent: true };
+    }
+    return null;
+  }
+
+  // Phrases 1 & 2 (beats 0..23): index into 64-step (16-beat) hook
+  const idx64 = ((b % 16) * 4 + s) % 64;
+  const rawMidi = stage.leadNotes64[idx64];
+  if (rawMidi <= 0) return null;
+
+  let holdSteps = 1;
+  for (let k = idx64 + 1; k < Math.min(64, idx64 + 8); k++) {
+    if (stage.leadNotes64[k] === -1) {
+      holdSteps += 1;
+    } else {
+      break;
+    }
+  }
+
+  // Energize Phrase 2 climax (beats 16..23) by lifting low/mid register an octave cleanly
+  const isPhrase2 = b >= 16 && b <= 23;
+  const midi = isPhrase2 && rawMidi <= 67 ? rawMidi + 12 : rawMidi;
+
+  return {
+    midi,
+    holdSteps,
+    accent: s === 0
   };
 }
 
@@ -471,12 +790,10 @@ function mirrorLane(lane: -1 | 0 | 1, flip: boolean): -1 | 0 | 1 {
 }
 
 /**
- * 32-beat high-pocket club choreography:
- * - Beats 0..23: Call-and-response club pockets leaving off-beat hat space (Bar 0 != Bar 2).
- * - Beats 24..30: Tension build-up into the DJ booth filter sweep.
- * - Beat 31: ALWAYS empty [] (1-beat Pre-Drop Vacuum!).
- * - Beat 0 (Stage 1+): Spawns giant 'drop' target for monumental Beat-1 Club Drop!
- * Strict Invariant: Stage 0 uses 100% downbeats; Stages 1+ pair EVERY 0.5 note with a 0 note on that beat.
+ * 32-beat rhythm choreography locked 1:1 to every stage's sequenced lead melody hook:
+ * - Stage 0 uses 100% downbeats so the Samurai call-and-response groove clicks immediately.
+ * - Stages 1+ spawn a monumental 'drop' target on Beat 0 and pair every 0.5 KA with a 0 DON anchor.
+ * - Beats 24..30 execute the DJ build-up; Beat 31 is ALWAYS empty [] (Pre-Drop Vacuum!).
  */
 export function getEnemyEventsForBeat(stageIndex: number, localBeatInStage: number): EnemySpawnSpec[] {
   const stage = getStageSpec(stageIndex);
@@ -484,8 +801,10 @@ export function getEnemyEventsForBeat(stageIndex: number, localBeatInStage: numb
   const barIndex = Math.floor(b / 8); // 0..3
   const pb = b % 8; // 0..7
   const chordRoot = stage.chordRoots[barIndex];
-  const jamMidi = stage.jamMelody[b % stage.jamMelody.length];
-  const twinMidi = stage.jamMelody[(b + 1) % stage.jamMelody.length];
+  const downNote = getLeadNoteAtStep(stage, b, 0);
+  const offNote = getLeadNoteAtStep(stage, b, 2);
+  const jamMidi = Math.max(48, downNote ? downNote.midi : stage.jamMelody[b % stage.jamMelody.length]);
+  const twinMidi = Math.max(48, offNote ? offNote.midi : jamMidi);
   const flip = (stageIndex + barIndex) % 2 === 1;
 
   // Beat 31: ALWAYS 1-beat Pre-Drop Vacuum!
@@ -519,102 +838,126 @@ export function getEnemyEventsForBeat(stageIndex: number, localBeatInStage: numb
     return [];
   }
 
-  // TIER 1: Stage 0 (126 BPM) — Mau P club pocket (100% downbeats, punchy clap spaces)
-  if (stageIndex === 0) {
-    if (barIndex === 0) {
-      if (pb === 2) return [];
-      const lanes: Array<-1 | 0 | 1> = [0, -1, 0, 1, 0, -1, 1, 0];
-      return down(pb === 3 || pb === 7 ? 'heavy' : 'drone', lanes[pb]);
-    }
-    if (barIndex === 1) {
-      if (pb === 3 || pb === 7) return [];
-      return down(pb === 2 || pb === 6 ? 'heavy' : 'drone', pb % 2 === 0 ? -1 : 1);
-    }
-    // Bar 2: driving 4-on-floor buildup into Bar 3
-    if (pb === 7) return [];
-    return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', pb % 3 === 0 ? 0 : pb % 2 === 0 ? 1 : -1);
-  }
+  const pid = stage.patternId;
 
-  // TIER 2: Stages 1..2 (128-132 BPM — Boris & Fred UK/Minimal Pockets)
-  if (stageIndex <= 2) {
-    if (barIndex === 0) {
-      if (pb === 2 || pb === 7) return [];
-      if (pb === 5) return pair('drone', -1, 1);
-      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', pb === 1 ? -1 : 0);
+  // ARCHETYPE 0 (Stage 0 = Samurai Techno 100% Downbeats; higher stages unlock 8th pairs!)
+  if (pid === 0) {
+    if (stageIndex === 0) {
+      if (barIndex === 0) {
+        if (pb === 7) return [];
+        return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', pb % 2 === 0 ? 0 : pb === 1 ? -1 : 1);
+      }
+      if (barIndex === 1) {
+        if (pb === 7) return [];
+        return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', pb % 2 === 0 ? 0 : -1);
+      }
+      // Bar 2 Samurai Call-and-Response (distinct from Bar 0!)
+      if (pb === 1 || pb === 7) return [];
+      return down(pb === 0 || pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
     }
-    if (barIndex === 1) {
-      if (pb === 2 || pb === 7) return [];
-      if (pb === 0 || pb === 5) return pair('drone', -1, 1);
-      return down(pb === 1 || pb === 6 ? 'heavy' : 'drone', pb === 3 ? 1 : 0);
-    }
-    // Bar 2: "Kung - Ta-Dak-BBANG! / Ta-Dak-Ta-Dak-BBANG!"
-    if (pb === 3 || pb === 7) return [];
-    if (pb === 1 || pb === 4 || pb === 5) return pair('drone', -1, 1);
-    return down(pb === 2 || pb === 6 ? 'heavy' : 'drone', 0);
-  }
-
-  // TIER 3: Stages 3..5 (136-144 BPM — Peak-time Club Stabs + 5-Hit Rave Runs)
-  if (stageIndex <= 5) {
-    if (barIndex === 0) {
-      if (pb === 2 || pb === 7) return [];
-      if (pb === 5) return pair('drone', -1, 1);
-      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', pb === 1 ? 1 : -1);
-    }
-    if (barIndex === 1) {
-      if (pb === 3 || pb === 7) return [];
-      if (pb === 0 || pb === 5) return pair('drone', 1, -1);
-      return down(pb === 2 || pb === 6 ? 'heavy' : 'drone', 0);
-    }
-    // Bar 2: 5-hit Rave Drop Run on beats 16..18 + heavy finish on 22
-    if (pb === 3 || pb === 7) return [];
-    if (pb === 0) return pair('drone', -1, 0);
-    if (pb === 1) return pair('drone', 1, 0);
-    if (pb === 2) return down('heavy', 0);
-    if (pb === 5) return pair('drone', -1, 1);
-    return down(pb === 6 ? 'heavy' : 'drone', 0);
-  }
-
-  // TIER 4: Stages 6..10 (148-170 BPM — Hardgroove / Acid / Minimal Psy)
-  if (stageIndex <= 10) {
+    // High-BPM Cyber Samurai II (pairs aligned toHOOK_SAMURAI_TECHNO 8th onsets)
     if (barIndex === 0) {
       if (pb === 7) return [];
       if (pb === 2 || pb === 5) return pair('drone', -1, 1);
-      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', pb % 2 === 0 ? 1 : 0);
+      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+    }
+    if (barIndex === 1) {
+      if (pb === 7) return [];
+      if (pb === 0 || pb === 5) return pair('drone', 1, -1);
+      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+    }
+    if (pb === 3 || pb === 7) return [];
+    if (pb === 0 || pb === 2 || pb === 4 || pb === 5) return pair('drone', -1, 1);
+    return down('heavy', 0);
+  }
+
+  // ARCHETYPE 1 (Shadow Apple — Taiko Extreme driving streams)
+  if (pid === 1) {
+    if (barIndex === 0) {
+      if (pb === 7) return [];
+      if (pb === 2 || pb === 5) return pair('drone', -1, 1);
+      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+    }
+    if (barIndex === 1) {
+      if (pb === 7) return [];
+      if (pb === 0 || pb === 2 || pb === 5) return pair('drone', 1, -1);
+      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+    }
+    // Bar 2: 5-hit Taiko DON-KA-DON-KA-HEAVY! + breath + 4-hit finish
+    if (pb === 3 || pb === 7) return [];
+    if (pb === 0 || pb === 1 || pb === 5) return pair('drone', -1, 1);
+    return down(pb === 2 || pb === 6 ? 'heavy' : 'drone', 0);
+  }
+
+  // ARCHETYPE 2 (Mau P Tech-House Brass)
+  if (pid === 2) {
+    if (barIndex === 0) {
+      if (pb === 3 || pb === 7) return [];
+      if (pb === 1 || pb === 5) return pair('drone', -1, 1);
+      return down(pb === 6 ? 'heavy' : 'drone', 0);
+    }
+    if (barIndex === 1) {
+      if (pb === 7) return [];
+      if (pb === 0 || pb === 2 || pb === 5) return pair('drone', 1, -1);
+      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+    }
+    // Bar 2: 7-hit club stream (beats 16..19) + breath + heavy finish
+    if (pb === 7) return [];
+    if (pb === 0 || pb === 1 || pb === 2 || pb === 5) return pair('drone', -1, 1);
+    return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+  }
+
+  // ARCHETYPE 3 (Boris Minimal Pluck — Note pb=2 is quarter rest on s2, pb=7 is rest)
+  if (pid === 3) {
+    if (barIndex === 0) {
+      if (pb === 4 || pb === 7) return [];
+      if (pb === 1 || pb === 5) return pair('drone', -1, 1);
+      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
     }
     if (barIndex === 1) {
       if (pb === 4 || pb === 7) return [];
-      if (pb === 1 || pb === 5) return pair('drone', 1, -1);
-      return down(pb === 2 || pb === 6 ? 'heavy' : 'drone', 0);
+      if (pb === 0 || pb === 2 || pb === 5) return pair('drone', 1, -1);
+      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
     }
-    // Bar 2: 7-hit peak stream on beats 16..19 + breath on 20
-    if (pb === 4 || pb === 7) return [];
-    if (pb === 0 || pb === 2) return pair('drone', -1, 1);
-    if (pb === 1) return pair('drone', 0, -1);
-    if (pb === 5) return pair('drone', 1, -1);
-    return down('heavy', pb === 6 ? 1 : 0);
-  }
-
-  // TIER 5: Stages 11+ (176-196 BPM — 4 rotating Master Club Drop Templates)
-  const template = (stageIndex + barIndex) % 4;
-  if (template === 0) {
+    // Bar 2: twin 5-hit minimal pluck runs (16..18 and 20..22)
     if (pb === 3 || pb === 7) return [];
-    if (pb === 1 || pb === 4) return pair('drone', -1, 1);
+    if (pb === 0 || pb === 1 || pb === 4 || pb === 5) return pair('drone', -1, 1);
     return down(pb === 2 || pb === 6 ? 'heavy' : 'drone', 0);
   }
-  if (template === 1) {
+
+  // ARCHETYPE 4 (Fred again.. UK Rave Anthem)
+  if (pid === 4) {
+    if (barIndex === 0) {
+      if (pb === 7) return [];
+      if (pb === 1 || pb === 5) return pair('drone', -1, 1);
+      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+    }
+    if (barIndex === 1) {
+      if (pb === 7) return [];
+      if (pb === 0 || pb === 2 || pb === 5) return pair('drone', 1, -1);
+      return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+    }
+    // Bar 2: 7-hit euphoric stream (16..19) + breath + heavy finish
     if (pb === 7) return [];
-    if (pb === 1 || pb === 5) return pair('drone', 1, -1);
-    return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', pb % 2 === 0 ? -1 : 1);
+    if (pb === 0 || pb === 1 || pb === 2 || pb === 5) return pair('drone', -1, 1);
+    return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
   }
-  if (template === 2) {
+
+  // ARCHETYPE 5 (303 Acid / Omega Psy Odyssey)
+  if (barIndex === 0) {
     if (pb === 4 || pb === 7) return [];
-    if (pb === 0 || pb === 2) return pair('drone', -1, 1);
-    if (pb === 1 || pb === 5) return pair('drone', 0, -1);
-    return down('heavy', pb === 6 ? 1 : 0);
+    if (pb === 1 || pb === 2 || pb === 5) return pair('drone', -1, 1);
+    return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
   }
-  if (pb === 2 || pb === 7) return [];
-  if (pb === 5) return pair('heavy', -1, 1);
-  return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', pb % 2 === 0 ? -1 : 1);
+  if (barIndex === 1) {
+    if (pb === 4 || pb === 7) return [];
+    if (pb === 0 || pb === 1 || pb === 2 || pb === 5) return pair('drone', 1, -1);
+    return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
+  }
+  // Bar 2: 7-hit acid peak stream (16..19) + 4-hit finish
+  if (pb === 7) return [];
+  if (pb === 0 || pb === 1 || pb === 2 || pb === 5) return pair('drone', -1, 1);
+  return down(pb === 3 || pb === 6 ? 'heavy' : 'drone', 0);
 }
 
 export function computePulseHeroRank(score: number, stageReached: number, maxCombo: number): string {

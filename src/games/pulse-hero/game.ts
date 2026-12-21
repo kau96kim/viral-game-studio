@@ -9,6 +9,7 @@ import {
   BEATS_PER_STAGE,
   computePulseHeroRank,
   getEnemyEventsForBeat,
+  getLeadNoteAtStep,
   getStageSpec,
   type EnemyKind,
   type StageThemeSpec
@@ -36,7 +37,8 @@ interface PrecisionHitTrace {
 type GamePhase = 'title' | 'playing' | 'paused' | 'revive_offer' | 'result';
 
 const GAME_ID = 'pulse-hero';
-const LEAD_BEATS = 4;
+const RUN_START_COUNTIN_BEATS = 4;
+const LEAD_BEATS = 2.5;
 const ZERO_SYNC_MS = 15;
 const CRITICAL_MS = 35;
 const PERFECT_MS = 68;
@@ -99,10 +101,11 @@ let viewH = 600;
 let dpr = 1;
 
 let nextStep16th = 0;
-let lastScheduledBeatDrop = -1;
+let nextSpawnWholeBeat = RUN_START_COUNTIN_BEATS;
+let lastScheduledMusicDrop = -1;
 let enemyIdCounter = 1;
 let enemies: ActiveEnemy[] = [];
-let prevBassMidi = 30;
+let prevBassMidi = 33;
 
 let score = 0;
 let combo = 0;
@@ -119,12 +122,11 @@ let feverBeatsLeft = 0;
 let dropEnergy = 0.85;
 let heroSlashAnim = 0;
 let heroSlashDir = 1;
-let heroSlashX = 0;
 let kickPulse = 0;
+let railFlash = 0;
 let dropBannerTimer = 0;
 let starSeed = 0;
 
-let laneFlash: Record<-1 | 0 | 1, number> = { '-1': 0, '0': 0, '1': 0 };
 let recentTimings: PrecisionHitTrace[] = [];
 let lastPrecisionHit: {
   msText: string;
@@ -136,6 +138,7 @@ let lastPrecisionHit: {
 
 let lastFrameMs = performance.now();
 let pauseStartedAudioTime = 0;
+let prevWholeBeatForVisuals = -1;
 
 const rivalChallenge: ChallengePayload | null = (() => {
   const decoded = decodeChallengePayload(window.location.search);
@@ -144,6 +147,33 @@ const rivalChallenge: ChallengePayload | null = (() => {
 
 function getHeardAudioTime(): number {
   return Math.max(0, audio.currentTime - audio.getOutputLatencySec());
+}
+
+function getSyncedAudioTime(): number {
+  const offsetSec = getStudioPrefs().audioOffsetMs / 1000;
+  return Math.max(0, getHeardAudioTime() - offsetSec);
+}
+
+function getRailGeometry(): {
+  cx: number;
+  trackTopY: number;
+  strikeY: number;
+  railHalfW: number;
+} {
+  return {
+    cx: viewW * 0.5,
+    trackTopY: Math.max(92, viewH * 0.14),
+    strikeY: Math.round(viewH * 0.74),
+    railHalfW: Math.min(118, viewW * 0.28)
+  };
+}
+
+/**
+ * 100% linear constant-speed vertical note mapping along the centered arcade rail.
+ */
+function getNoteScreenY(progress: number): number {
+  const { trackTopY, strikeY } = getRailGeometry();
+  return trackTopY + (strikeY - trackTopY) * progress;
 }
 
 function showToast(msg: string): void {
@@ -276,7 +306,9 @@ async function startNewRun(): Promise<void> {
   audio.setDelayTempo(stage0.bpm);
 
   nextStep16th = 0;
-  lastScheduledBeatDrop = -1;
+  nextSpawnWholeBeat = RUN_START_COUNTIN_BEATS;
+  lastScheduledMusicDrop = -1;
+  prevWholeBeatForVisuals = -1;
   enemies = [];
   enemyIdCounter = 1;
   prevBassMidi = stage0.bassNotes[0];
@@ -295,9 +327,8 @@ async function startNewRun(): Promise<void> {
   feverBeatsLeft = 0;
   dropEnergy = 0.85;
   heroSlashAnim = 0;
-  heroSlashX = viewW * 0.5;
   kickPulse = 1;
-  laneFlash = { '-1': 0, '0': 0, '1': 0 };
+  railFlash = 0;
   recentTimings = [];
   lastPrecisionHit = null;
 
@@ -319,52 +350,69 @@ function scheduleAudioAndEnemies(): void {
 
     const wholeBeat = Math.floor(stepBeat + 1e-6);
     const stepInBeat = nextStep16th % 4;
-    const stageIdx = Math.floor(wholeBeat / BEATS_PER_STAGE);
-    const stage = getStageSpec(stageIdx);
-    const localBeat = wholeBeat % BEATS_PER_STAGE;
-    const barChordRoot = stage.chordRoots[Math.floor(localBeat / 8) % 4];
     const beatDurSec = 60 / clock.getBpm();
     const stepDurSec = beatDurSec * 0.25;
 
-    // Stage transition at exact beat boundary (beats 32, 64, 96...)
-    if (stepInBeat === 0 && wholeBeat > 0 && localBeat === 0 && wholeBeat !== lastScheduledBeatDrop) {
-      lastScheduledBeatDrop = wholeBeat;
+    // 1) Spawn approaching targets at exact lookahead lead time (starts during count-in!)
+    while (nextSpawnWholeBeat <= wholeBeat + Math.ceil(LEAD_BEATS) + 1) {
+      const spawnMusicBeat = nextSpawnWholeBeat - RUN_START_COUNTIN_BEATS;
+      if (spawnMusicBeat >= 0) {
+        const spawnStageIdx = Math.floor(spawnMusicBeat / BEATS_PER_STAGE);
+        const spawnLocalBeat = spawnMusicBeat % BEATS_PER_STAGE;
+        const spawns = getEnemyEventsForBeat(spawnStageIdx, spawnLocalBeat);
+        for (let i = 0; i < spawns.length; i++) {
+          const sp = spawns[i];
+          const targetBeat = nextSpawnWholeBeat + sp.offsetInBeat;
+          enemies.push({
+            id: enemyIdCounter++,
+            targetBeat,
+            spawnBeat: targetBeat - LEAD_BEATS,
+            leadBeats: LEAD_BEATS,
+            targetTimeSec: clock.getTimeForBeat(targetBeat),
+            kind: sp.kind,
+            lane: 0,
+            jamMidi: sp.jamMidi,
+            chordRoot: sp.chordRoot,
+            resolved: false
+          });
+        }
+      }
+      nextSpawnWholeBeat += 1;
+    }
+
+    // 2) Run-Start 4-Beat Count-In (Beats 0..3 -> First Stage Hit on Beat 4!)
+    const musicBeat = wholeBeat - RUN_START_COUNTIN_BEATS;
+    if (musicBeat < 0) {
+      if (stepInBeat === 0) {
+        audio.playCountInTick(stepAudioSec, wholeBeat === RUN_START_COUNTIN_BEATS - 1);
+        audio.playClubKick(stepAudioSec, beatDurSec, 0.72);
+      } else if (stepInBeat === 2) {
+        audio.playHat(stepAudioSec, false, 0.14);
+      }
+      nextStep16th += 1;
+      continue;
+    }
+
+    const stageIdx = Math.floor(musicBeat / BEATS_PER_STAGE);
+    const stage = getStageSpec(stageIdx);
+    const localBeat = musicBeat % BEATS_PER_STAGE;
+    const barChordRoot = stage.chordRoots[Math.floor(localBeat / 8) % 4];
+
+    // Stage transition & BPM shift at exact beat boundary (musicBeat 32, 64, 96...)
+    if (stepInBeat === 0 && musicBeat > 0 && localBeat === 0 && musicBeat !== lastScheduledMusicDrop) {
+      lastScheduledMusicDrop = musicBeat;
       if (stage.bpm !== clock.getBpm()) {
         clock.setBpmAtBeat(stage.bpm, wholeBeat);
         audio.setDelayTempo(stage.bpm);
         for (let i = 0; i < enemies.length; i++) {
-          if (enemies[i].targetBeat > wholeBeat) {
+          if (!enemies[i].resolved && enemies[i].targetBeat >= wholeBeat) {
             enemies[i].targetTimeSec = clock.getTimeForBeat(enemies[i].targetBeat);
           }
         }
       }
     }
 
-    // Spawn enemies 4 beats ahead of their target beat (always runs even during Beat 31 vacuum)
-    if (stepInBeat === 0) {
-      const futureBeat = wholeBeat + LEAD_BEATS;
-      const futureStageIdx = Math.floor(futureBeat / BEATS_PER_STAGE);
-      const futureLocalBeat = futureBeat % BEATS_PER_STAGE;
-      const spawns = getEnemyEventsForBeat(futureStageIdx, futureLocalBeat);
-      for (let i = 0; i < spawns.length; i++) {
-        const sp = spawns[i];
-        const targetBeat = futureBeat + sp.offsetInBeat;
-        enemies.push({
-          id: enemyIdCounter++,
-          targetBeat,
-          spawnBeat: futureBeat - LEAD_BEATS + sp.offsetInBeat,
-          leadBeats: LEAD_BEATS,
-          targetTimeSec: clock.getTimeForBeat(targetBeat),
-          kind: sp.kind,
-          lane: sp.lane,
-          jamMidi: sp.jamMidi,
-          chordRoot: sp.chordRoot,
-          resolved: false
-        });
-      }
-    }
-
-    // PRE-DROP VACUUM ON BEAT 31: cut drums/bass/hats dramatically before Beat 0 Drop!
+    // PRE-DROP VACUUM ON BEAT 31: cut music dramatically before Beat 0 Drop!
     if (localBeat === 31) {
       if (stepInBeat === 0) {
         audio.playPreDropVacuumCue(stepAudioSec, beatDurSec);
@@ -373,7 +421,7 @@ function scheduleAudioAndEnemies(): void {
       continue;
     }
 
-    // DJ Booth Highpass Filter Sweep during Build-up Bar 3 (beats 24..30) -> SLAM open on Beat 0!
+    // DJ Booth Highpass Sweep during Bar 3 Build-up (beats 24..30) -> SLAM open on Beat 0!
     if (stepInBeat === 0) {
       if (localBeat === 0) {
         audio.setBuildHighpass(20, stepAudioSec);
@@ -388,16 +436,15 @@ function scheduleAudioAndEnemies(): void {
       stage.bassMode === 'goa_octave' ||
       stage.bassMode === 'hitech_fm';
 
-    // Swung 16th-note groove timing for house/club hi-hats & rimshots
     const swingSec = stepInBeat === 1 || stepInBeat === 3 ? stage.swingMs / 1000 : 0;
     const grooveAudioSec = stepAudioSec + swingSec;
 
-    // 1) Club Drums, Claps, Crash & Ghost Rim Percussion
+    // A) Drums, Claps, Crash & Ghost Rim Percussion
     if (stepInBeat === 0) {
-      const dropPunch = localBeat === 0 ? 1.2 : isFever ? 1.12 : 1.02;
+      const dropPunch = localBeat === 0 ? 1.18 : isFever ? 1.12 : 1.0;
       if (localBeat === 0) {
-        audio.playCrash(stepAudioSec, 0.3);
-        audio.playRaveStab(stepAudioSec, barChordRoot + 12, 0.24, 0.16);
+        audio.playCrash(stepAudioSec, 0.28);
+        audio.playClubChordStab(stepAudioSec, barChordRoot + 12, 0.18, 0.11);
       }
       if (isPsyKickMode) {
         audio.playPsyKick(stepAudioSec, dropPunch, beatDurSec);
@@ -405,25 +452,24 @@ function scheduleAudioAndEnemies(): void {
         audio.playClubKick(stepAudioSec, beatDurSec, dropPunch);
       }
       if (localBeat % 2 === 1) {
-        audio.playClap(stepAudioSec, 0.32);
+        audio.playClap(stepAudioSec, 0.3);
       }
       if (localBeat === 28) {
         audio.playRiserSweep(stepAudioSec, beatDurSec * 2.85);
       }
     } else if (stepInBeat === 2) {
-      audio.playHat(grooveAudioSec, true, 0.22);
+      audio.playHat(grooveAudioSec, true, 0.2);
       if (stageIdx >= 3 && localBeat % 8 === 7) {
-        audio.playPsyZap(grooveAudioSec, localBeat % 16 === 15, (localBeat % 3 - 1) * 0.55, 0.13);
+        audio.playPsyZap(grooveAudioSec, localBeat % 16 === 15, (localBeat % 3 - 1) * 0.5, 0.11);
       }
     } else {
-      audio.playHat(grooveAudioSec, false, 0.1);
-      // Boris / Mau P sci-fi ghost rimshot ear candy in off-beat pockets
-      if (stepInBeat === 3 && localBeat % 2 === 0) {
+      audio.playHat(grooveAudioSec, false, 0.09);
+      if (stepInBeat === 3 && localBeat % 2 === 0 && localBeat < 24) {
         audio.playRimPerc(
           grooveAudioSec,
           560 + (localBeat % 4) * 75,
           localBeat % 4 === 0 ? -0.45 : 0.45,
-          0.11
+          0.09
         );
       }
     }
@@ -434,31 +480,18 @@ function scheduleAudioAndEnemies(): void {
       audio.playSnareRollHit(stepAudioSec, intensity);
     }
 
-    // 2) Artist-Referenced Bassline Engine (leaves Beat 0 space for kick + sidechain pump!)
+    // B) Sidechain-Pumped Club Bassline
     const bassMidi = stage.bassNotes[nextStep16th % stage.bassNotes.length];
-    const cutoff = (stage.cutoffBase + (isFever ? 480 : 0)) * (0.65 + dropEnergy * 0.35);
+    const cutoff = (stage.cutoffBase + (isFever ? 480 : 0)) * (0.72 + dropEnergy * 0.28);
 
     if (stage.bassMode === 'maup_glide') {
       if (stepInBeat === 2 || stepInBeat === 3 || (stepInBeat === 1 && localBeat % 4 === 2)) {
-        audio.playMauPBass(
-          grooveAudioSec,
-          bassMidi,
-          prevBassMidi,
-          stepDurSec * 1.15,
-          cutoff,
-          stepInBeat === 2
-        );
+        audio.playMauPBass(grooveAudioSec, bassMidi, prevBassMidi, stepDurSec * 1.15, cutoff, stepInBeat === 2);
         prevBassMidi = bassMidi;
       }
     } else if (stage.bassMode === 'boris_minimal') {
       if (stepInBeat === 1 || stepInBeat === 2 || stepInBeat === 3) {
-        audio.playBorisBass(
-          stepAudioSec,
-          bassMidi,
-          stepDurSec * 0.85,
-          cutoff,
-          stepInBeat === 2
-        );
+        audio.playBorisBass(stepAudioSec, bassMidi, stepDurSec * 0.85, cutoff, stepInBeat === 2);
       }
     } else if (stage.bassMode === 'fred_rumble') {
       if (stepInBeat === 2 || (stepInBeat === 3 && localBeat % 2 === 1)) {
@@ -484,41 +517,58 @@ function scheduleAudioAndEnemies(): void {
       }
     }
 
-    // 3) Subtle Club Atmosphere / Arp Texture (keeps lead space open for player's Spacebar drop hits!)
-    const arpMidi = stage.arpNotes[nextStep16th % stage.arpNotes.length];
-    const stereoPan = Math.sin(nextStep16th * 0.85) * 0.6;
-    const arpLevel = 0.045 + dropEnergy * 0.04;
-    if (stageIdx >= 4 && nextStep16th % 2 === 0) {
+    // C) 100% Clock-Locked Catchy Sequenced Lead Hook (1:1 matched to chart notes!)
+    const leadNote = getLeadNoteAtStep(stage, localBeat, stepInBeat);
+    const stereoPan = Math.sin(nextStep16th * 0.55) * 0.25;
+    if (leadNote) {
+      const pitch = leadNote.midi + (isFever && leadNote.midi <= 69 ? 12 : 0);
+      audio.playSequencedLead(
+        stepAudioSec,
+        pitch,
+        stepDurSec * leadNote.holdSteps * 0.92,
+        stage.leadVoice,
+        cutoff,
+        leadNote.accent,
+        stereoPan,
+        0.18
+      );
+    } else if (stageIdx >= 4 && nextStep16th % 4 === 2 && localBeat < 24) {
+      // Subtle stereo background FM shimmer only when lead rests
+      const arpMidi = stage.arpNotes[nextStep16th % stage.arpNotes.length];
       audio.playPsyFMLead(
         stepAudioSec,
         arpMidi + (isFever ? 12 : 0),
         stepDurSec * 0.8,
-        cutoff + 480,
+        cutoff + 420,
         stage.fmRatio,
-        240 + stageIdx * 20,
-        stereoPan,
-        arpLevel
+        210 + stageIdx * 16,
+        stereoPan * 1.8,
+        0.045
       );
-    } else if (stepInBeat === 2 && localBeat % 2 === 0) {
-      // Soft atmospheric stab shimmer keeping harmonic mood alive
-      audio.playRaveStab(grooveAudioSec, barChordRoot + 12, 0.11, 0.055 + dropEnergy * 0.035);
+    }
+
+    // D) Sidechained offbeat chord stabs gluing harmony to bass
+    if (stepInBeat === 2 && localBeat % 2 === 0 && localBeat < 24) {
+      audio.playClubChordStab(grooveAudioSec, barChordRoot + 12, 0.14, 0.068);
     }
 
     nextStep16th += 1;
   }
 
-  // Sync visual stage theme with live heard beat
-  const liveBeat = Math.max(0, clock.getBeat(getHeardAudioTime()));
-  const liveStageIdx = Math.floor(liveBeat / BEATS_PER_STAGE);
+  // Sync visual stage theme with live synced music beat
+  const liveBeat = Math.max(0, clock.getBeat(getSyncedAudioTime()));
+  const musicBeatNow = Math.max(0, liveBeat - RUN_START_COUNTIN_BEATS);
+  const liveStageIdx = Math.floor(musicBeatNow / BEATS_PER_STAGE);
   if (liveStageIdx !== currentStageIndex) {
     currentStageIndex = liveStageIdx;
     const spec = getStageSpec(currentStageIndex);
     maxBpmReached = Math.max(maxBpmReached, spec.bpm);
     triggerStageBanner(spec);
+    const { cx, strikeY } = getRailGeometry();
     juice.addFlash(spec.primary, 0.36, 2.1);
     juice.addShake(14, 280, 0, 1);
     juice.spawnPsyBurst(
-      viewW * 0.5,
+      cx,
       viewH * 0.25,
       6,
       Math.max(viewW, viewH) * 0.65,
@@ -526,22 +576,9 @@ function scheduleAudioAndEnemies(): void {
       spec.secondary,
       liveStageIdx * 0.4
     );
-    juice.spawnRing(viewW * 0.5, viewH * 0.72, Math.max(viewW, viewH) * 0.55, spec.primary, 6, 0.55);
+    juice.spawnRing(cx, strikeY, Math.max(viewW, viewH) * 0.55, spec.primary, 6, 0.55);
     updateHud();
   }
-}
-
-function getTargetScreenPos(lane: -1 | 0 | 1, progress: number): { x: number; y: number; scale: number } {
-  const horizonX = viewW * 0.5;
-  const horizonY = viewH * 0.25;
-  const strikeY = viewH * 0.72;
-  const spreadBottom = Math.min(185, viewW * 0.24);
-
-  const eased = Math.pow(Math.max(0, progress), 1.12);
-  const scale = 0.24 + 0.82 * eased;
-  const y = horizonY + (strikeY - horizonY) * eased;
-  const x = horizonX + lane * spreadBottom * eased;
-  return { x, y, scale };
 }
 
 function formatMsText(signedMs: number): string {
@@ -556,31 +593,32 @@ function handleSlashInput(): void {
   heroSlashAnim = 1;
   heroSlashDir *= -1;
 
-  const offsetSec = getStudioPrefs().audioOffsetMs / 1000;
-  const inputAudioTime = getHeardAudioTime() - offsetSec;
+  const inputAudioTime = getSyncedAudioTime();
+  const pending = enemies
+    .filter((e) => !e.resolved)
+    .sort((a, b) => a.targetBeat - b.targetBeat);
 
+  // Strict chronological matching prevents a late DON input from stealing the following KA note
   let bestEnemy: ActiveEnemy | null = null;
-  let bestAbsMs = Infinity;
   let bestSignedMs = 0;
+  let bestAbsMs = Infinity;
 
-  for (let i = 0; i < enemies.length; i++) {
-    const e = enemies[i];
-    if (e.resolved) continue;
+  for (let i = 0; i < pending.length; i++) {
+    const e = pending[i];
     const signedMs = (inputAudioTime - e.targetTimeSec) * 1000;
     const absMs = Math.abs(signedMs);
-    if (absMs < bestAbsMs) {
-      bestAbsMs = absMs;
-      bestSignedMs = signedMs;
+    if (absMs <= GREAT_MS) {
       bestEnemy = e;
+      bestSignedMs = signedMs;
+      bestAbsMs = absMs;
+      break;
     }
   }
 
   const stage = getStageSpec(currentStageIndex);
-  const strikeY = viewH * 0.72;
-  const strikeX = bestEnemy ? getTargetScreenPos(bestEnemy.lane, 1).x : viewW * 0.5;
-  heroSlashX = strikeX;
+  const { cx, strikeY } = getRailGeometry();
 
-  if (bestEnemy && bestAbsMs <= GREAT_MS) {
+  if (bestEnemy) {
     bestEnemy.resolved = true;
     const isDrop = bestEnemy.kind === 'drop';
     const isHeavy = bestEnemy.kind === 'heavy';
@@ -591,7 +629,7 @@ function handleSlashInput(): void {
     combo += 1;
     maxCombo = Math.max(maxCombo, combo);
     dropEnergy = 1.0;
-    laneFlash[bestEnemy.lane] = 1.0;
+    railFlash = 1.0;
 
     if (isZeroSync) {
       zeroSyncCount += 1;
@@ -602,22 +640,16 @@ function handleSlashInput(): void {
       greatCount += 1;
     }
 
-    // Play artist-referenced club drop sound (Mau P / Boris Brejcha / Fred again..)
-    audio.playClubDropStrike({
-      midiNote: bestEnemy.jamMidi,
-      chordRoot: bestEnemy.chordRoot,
+    // Tactile zero-melody percussive drum/impact hit-sound!
+    audio.playArcadeHitSfx({
       kind: bestEnemy.kind,
       absDeltaMs: bestAbsMs,
-      combo,
-      fever: feverBeatsLeft > 0,
-      subgenre: stage.subgenre,
-      synthStyle: stage.synthStyle,
-      pan: bestEnemy.lane * 0.55
+      fever: feverBeatsLeft > 0
     });
 
     if (combo > 0 && combo % 25 === 0 && shields < MAX_SHIELDS) {
       shields += 1;
-      juice.spawnPopup(strikeX, strikeY - 68, '+1 SHIELD!', '#00f5d4', 0.95);
+      juice.spawnPopup(cx, strikeY - 72, '+1 SHIELD!', '#00f5d4', 0.95);
     }
 
     if (feverBeatsLeft <= 0) {
@@ -631,7 +663,7 @@ function handleSlashInput(): void {
         audio.playCrash(audio.currentTime, 0.34);
         juice.addFlash('#facc15', 0.42, 2.4);
         juice.spawnPsyBurst(
-          viewW * 0.5,
+          cx,
           viewH * 0.5,
           6,
           Math.max(viewW, viewH) * 0.85,
@@ -639,7 +671,7 @@ function handleSlashInput(): void {
           '#ff2e93',
           0.35
         );
-        juice.spawnPopup(viewW * 0.5, viewH * 0.44, 'FEVER OVERDRIVE!', '#facc15', 1.35, '2X SCORE', '#facc15');
+        juice.spawnPopup(cx, viewH * 0.44, 'FEVER OVERDRIVE!', '#facc15', 1.35, '2X SCORE', '#facc15');
       }
     }
 
@@ -649,12 +681,12 @@ function handleSlashInput(): void {
       : (isZeroSync ? 450 : isCritical ? 375 : isPerfect ? 300 : 160) * (isHeavy ? 1.5 : 1);
     score += Math.round(basePts * mult);
 
-    const receptorPos = getTargetScreenPos(bestEnemy.lane, 1);
     const msText = formatMsText(bestSignedMs);
     const dirLabel = bestSignedMs < 0 ? 'EARLY' : 'LATE';
+    const noteAccent =
+      bestEnemy.kind === 'twin' ? '#00f5d4' : bestEnemy.kind === 'drone' ? '#ff3366' : '#fde047';
 
     if (isDrop) {
-      // Monumental Beat-1 CLUB DROP!
       const tierColor = '#fde047';
       recentTimings.push({ signedMs: bestSignedMs, color: tierColor, age: 0 });
       lastPrecisionHit = {
@@ -670,17 +702,17 @@ function handleSlashInput(): void {
       juice.addChromatic(1.6);
       juice.addFlash('#ffffff', 0.42, 3.8);
       juice.spawnPsyBurst(
-        receptorPos.x,
-        receptorPos.y,
+        cx,
+        strikeY,
         8,
         Math.max(viewW, viewH) * 0.72,
         '#fde047',
         stage.primary,
-        clock.getBeat(getHeardAudioTime())
+        clock.getBeat(getSyncedAudioTime())
       );
-      juice.spawnRing(receptorPos.x, receptorPos.y, 240, '#fde047', 7, 0.46);
-      juice.spawnRing(receptorPos.x, receptorPos.y, 170, stage.primary, 5, 0.36);
-      juice.spawnBurst(receptorPos.x, receptorPos.y, 24, ['#fde047', stage.primary, '#ff2e93', '#ffffff'], {
+      juice.spawnRing(cx, strikeY, 240, '#fde047', 7, 0.46);
+      juice.spawnRing(cx, strikeY, 170, stage.primary, 5, 0.36);
+      juice.spawnBurst(cx, strikeY, 24, ['#fde047', stage.primary, '#ff2e93', '#ffffff'], {
         speed: 540,
         size: 8,
         shape: 'star',
@@ -688,8 +720,8 @@ function handleSlashInput(): void {
         life: 0.56
       });
       juice.spawnPopup(
-        receptorPos.x,
-        receptorPos.y - 38,
+        cx,
+        strikeY - 38,
         '💥 CLUB DROP!!',
         '#fde047',
         1.45,
@@ -708,38 +740,38 @@ function handleSlashInput(): void {
         popAnim: 1
       };
 
-      juice.addHitstop(isHeavy ? 46 : 36);
-      juice.addShake(isHeavy ? 17 : 13, 210, bestEnemy.lane, 1);
+      juice.addHitstop(isHeavy ? 44 : 34);
+      juice.addShake(isHeavy ? 17 : 13, 210, 0, 1);
       juice.addChromatic(1.35);
       juice.addFlash('#fde047', 0.28, 5.0);
       juice.spawnPsyBurst(
-        receptorPos.x,
-        receptorPos.y,
+        cx,
+        strikeY,
         isHeavy ? 6 : 4,
         isHeavy ? 320 : 250,
         '#fde047',
-        stage.primary,
-        clock.getBeat(getHeardAudioTime())
+        noteAccent,
+        clock.getBeat(getSyncedAudioTime())
       );
-      juice.spawnRing(receptorPos.x, receptorPos.y, 175, '#fde047', 6, 0.38);
-      juice.spawnRing(receptorPos.x, receptorPos.y, 130, '#ffffff', 4, 0.32);
-      juice.spawnRing(receptorPos.x, receptorPos.y, 90, stage.primary, 4, 0.26);
-      juice.spawnBurst(receptorPos.x, receptorPos.y, 16, ['#fde047', '#ffffff', stage.primary], {
+      juice.spawnRing(cx, strikeY, 175, '#fde047', 6, 0.38);
+      juice.spawnRing(cx, strikeY, 130, '#ffffff', 4, 0.32);
+      juice.spawnRing(cx, strikeY, 90, noteAccent, 4, 0.26);
+      juice.spawnBurst(cx, strikeY, 16, ['#fde047', '#ffffff', noteAccent], {
         speed: 480,
         size: 7.5,
         shape: 'star',
         gravity: 160,
         life: 0.48
       });
-      juice.spawnBurst(receptorPos.x, receptorPos.y, 12, [stage.primary, stage.secondary, '#ffffff'], {
+      juice.spawnBurst(cx, strikeY, 12, [noteAccent, stage.secondary, '#ffffff'], {
         speed: 520,
         size: 5,
         shape: 'spark',
         gravity: 220
       });
       juice.spawnPopup(
-        receptorPos.x,
-        receptorPos.y - 32,
+        cx,
+        strikeY - 34,
         Math.round(bestSignedMs) === 0 ? '⚡ PERFECT 0ms!!' : '⚡ ZERO SYNC!',
         '#fde047',
         1.34,
@@ -754,42 +786,34 @@ function handleSlashInput(): void {
         msText,
         tierText: '🔥 CRITICAL!',
         color: tierColor,
-        glow: stage.primary,
+        glow: noteAccent,
         popAnim: 1
       };
 
-      juice.addHitstop(isHeavy ? 38 : 26);
-      juice.addShake(isHeavy ? 13 : 9.5, 175, bestEnemy.lane, 1);
+      juice.addHitstop(isHeavy ? 36 : 24);
+      juice.addShake(isHeavy ? 13 : 9.5, 175, 0, 1);
       juice.addChromatic(0.9);
-      juice.addFlash(stage.primary, 0.16, 5.4);
+      juice.addFlash(noteAccent, 0.16, 5.4);
       if (isHeavy) {
-        juice.spawnPsyBurst(receptorPos.x, receptorPos.y, 4, 240, stage.primary, stage.secondary, 0.3);
+        juice.spawnPsyBurst(cx, strikeY, 4, 240, noteAccent, stage.secondary, 0.3);
       } else {
-        juice.spawnBeam(receptorPos.x, receptorPos.y, -0.35 * heroSlashDir, 220, 12, stage.primary, 0.25);
+        juice.spawnBeam(cx, strikeY, -0.35 * heroSlashDir, 220, 12, noteAccent, 0.25);
       }
-      juice.spawnRing(receptorPos.x, receptorPos.y, 145, stage.primary, 5, 0.34);
-      juice.spawnRing(receptorPos.x, receptorPos.y, 100, '#ffffff', 3, 0.28);
-      juice.spawnBurst(receptorPos.x, receptorPos.y, 10, [stage.primary, '#ffffff'], {
+      juice.spawnRing(cx, strikeY, 145, noteAccent, 5, 0.34);
+      juice.spawnRing(cx, strikeY, 100, '#ffffff', 3, 0.28);
+      juice.spawnBurst(cx, strikeY, 10, [noteAccent, '#ffffff'], {
         speed: 390,
         size: 6,
         shape: 'star',
         gravity: 190
       });
-      juice.spawnBurst(receptorPos.x, receptorPos.y, 10, [stage.secondary, '#ffffff'], {
+      juice.spawnBurst(cx, strikeY, 10, [stage.secondary, '#ffffff'], {
         speed: 360,
         size: 5,
         shape: 'spark',
         gravity: 220
       });
-      juice.spawnPopup(
-        receptorPos.x,
-        receptorPos.y - 28,
-        '🔥 CRITICAL!',
-        '#00f5d4',
-        1.16,
-        msText,
-        stage.primary
-      );
+      juice.spawnPopup(cx, strikeY - 28, '🔥 CRITICAL!', '#00f5d4', 1.16, msText, noteAccent);
       juice.vibrate(20);
     } else if (isPerfect) {
       const tierColor = '#ffffff';
@@ -798,24 +822,24 @@ function handleSlashInput(): void {
         msText,
         tierText: 'PERFECT!',
         color: tierColor,
-        glow: stage.secondary,
+        glow: noteAccent,
         popAnim: 1
       };
 
-      juice.addHitstop(isHeavy ? 28 : 16);
-      juice.addShake(7.5, 140, bestEnemy.lane, 0.8);
+      juice.addHitstop(isHeavy ? 26 : 14);
+      juice.addShake(7.5, 140, 0, 0.8);
       if (isHeavy) {
-        juice.spawnPsyBurst(receptorPos.x, receptorPos.y, 4, 210, stage.primary, '#fde047', 0.2);
+        juice.spawnPsyBurst(cx, strikeY, 4, 210, '#fde047', noteAccent, 0.2);
       }
-      juice.spawnRing(receptorPos.x, receptorPos.y, 105, stage.primary, 4, 0.3);
-      juice.spawnBurst(receptorPos.x, receptorPos.y, 14, [stage.primary, stage.secondary, '#ffffff'], {
+      juice.spawnRing(cx, strikeY, 105, noteAccent, 4, 0.3);
+      juice.spawnBurst(cx, strikeY, 14, [noteAccent, stage.secondary, '#ffffff'], {
         speed: 320,
         size: 5,
         gravity: 230
       });
       juice.spawnPopup(
-        receptorPos.x,
-        receptorPos.y - 22,
+        cx,
+        strikeY - 24,
         isHeavy ? 'HEAVY PERFECT!' : 'PERFECT!',
         '#ffffff',
         1.02,
@@ -833,20 +857,13 @@ function handleSlashInput(): void {
         popAnim: 1
       };
 
-      juice.addShake(4.5, 100, bestEnemy.lane, 0.5);
-      juice.spawnRing(receptorPos.x, receptorPos.y, 82, stage.secondary, 3, 0.25);
-      juice.spawnBurst(receptorPos.x, receptorPos.y, 9, [stage.secondary, '#ffffff'], {
+      juice.addShake(4.5, 100, 0, 0.5);
+      juice.spawnRing(cx, strikeY, 82, stage.secondary, 3, 0.25);
+      juice.spawnBurst(cx, strikeY, 9, [stage.secondary, '#ffffff'], {
         speed: 230,
         size: 4
       });
-      juice.spawnPopup(
-        receptorPos.x,
-        receptorPos.y - 18,
-        'GREAT',
-        stage.secondary,
-        0.92,
-        `${msText} ${dirLabel}`
-      );
+      juice.spawnPopup(cx, strikeY - 20, 'GREAT', stage.secondary, 0.92, `${msText} ${dirLabel}`);
       juice.vibrate(9);
     }
 
@@ -858,28 +875,29 @@ function handleSlashInput(): void {
     return;
   }
 
-  if (bestEnemy && bestSignedMs < -GREAT_MS && bestSignedMs >= -EARLY_PENALTY_MS) {
-    combo = 0;
-    missCount += 1;
-    dropEnergy = Math.max(0.35, dropEnergy - 0.18);
-    audio.playSlashHit('early');
-    juice.addShake(7, 130, 0, 1);
-    juice.spawnPopup(strikeX, strikeY - 26, 'EARLY!', '#fb923c', 0.92, formatMsText(bestSignedMs));
-    lastPrecisionHit = {
-      msText: formatMsText(bestSignedMs),
-      tierText: 'EARLY!',
-      color: '#fb923c',
-      glow: '#fb923c',
-      popAnim: 1
-    };
-    updateHud();
-    return;
+  const earliest = pending[0];
+  if (earliest) {
+    const signedMs = (inputAudioTime - earliest.targetTimeSec) * 1000;
+    if (signedMs < -GREAT_MS && signedMs >= -EARLY_PENALTY_MS) {
+      combo = 0;
+      missCount += 1;
+      dropEnergy = Math.max(0.35, dropEnergy - 0.18);
+      audio.playRhythmMissSfx('early');
+      juice.addShake(7, 130, 0, 1);
+      juice.spawnPopup(cx, strikeY - 28, 'EARLY!', '#fb923c', 0.92, formatMsText(signedMs));
+      lastPrecisionHit = {
+        msText: formatMsText(signedMs),
+        tierText: 'EARLY!',
+        color: '#fb923c',
+        glow: '#fb923c',
+        popAnim: 1
+      };
+      updateHud();
+      return;
+    }
   }
 
-  const liveBeat = Math.max(0, clock.getBeat(getHeardAudioTime()));
-  const localBeat = Math.floor(liveBeat) % BEATS_PER_STAGE;
-  const barChordRoot = stage.chordRoots[Math.floor(localBeat / 8) % 4];
-  audio.playJamGhostTap(barChordRoot);
+  audio.playGhostStickTap();
 }
 
 function handleMissedEnemy(enemy: ActiveEnemy): void {
@@ -888,12 +906,12 @@ function handleMissedEnemy(enemy: ActiveEnemy): void {
   missCount += 1;
   dropEnergy = Math.max(0.35, dropEnergy - 0.28);
   shields = Math.max(0, shields - 1);
-  audio.playSlashHit('miss');
+  audio.playRhythmMissSfx('miss');
   juice.addShake(15, 240, 0, 1);
   juice.addFlash('#ef4444', 0.34, 3.2);
   juice.addChromatic(1.1);
-  const pos = getTargetScreenPos(enemy.lane, 1);
-  juice.spawnPopup(pos.x, pos.y - 20, 'MISS!', '#fb7185', 1.05);
+  const { cx, strikeY } = getRailGeometry();
+  juice.spawnPopup(cx, strikeY - 22, 'MISS!', '#fb7185', 1.05);
   juice.vibrate([35, 30, 35]);
   updateHud();
 
@@ -903,7 +921,7 @@ function handleMissedEnemy(enemy: ActiveEnemy): void {
 }
 
 function triggerRunDown(): void {
-  pauseStartedAudioTime = audio.currentTime;
+  pauseStartedAudioTime = getSyncedAudioTime();
   monetization.signalGameplayStop();
   if (monetization.canUseRewardedBoost()) {
     phase = 'revive_offer';
@@ -946,18 +964,18 @@ function finalizeRunResult(): void {
   void monetization.maybeShowInterstitial();
 }
 
-let prevWholeBeatForVisuals = -1;
-
 function drawWorld(simDt: number): void {
   const stage = getStageSpec(currentStageIndex);
-  const liveAudioTime = phase === 'playing' ? getHeardAudioTime() : pauseStartedAudioTime;
+  const liveSyncedTime = phase === 'playing' ? getSyncedAudioTime() : pauseStartedAudioTime;
   const liveBeat =
     phase === 'title'
       ? (performance.now() / 1000) * (stage.bpm / 60)
-      : Math.max(0, clock.getBeat(liveAudioTime));
+      : Math.max(0, clock.getBeat(liveSyncedTime));
   const beatPhase = liveBeat - Math.floor(liveBeat);
   const wholeBeat = Math.floor(liveBeat);
-  const localBeatNow = wholeBeat % BEATS_PER_STAGE;
+  const musicBeatNow = liveBeat - RUN_START_COUNTIN_BEATS;
+  const wholeMusicBeat = Math.floor(musicBeatNow);
+  const localBeatNow = wholeMusicBeat >= 0 ? wholeMusicBeat % BEATS_PER_STAGE : -1;
   const isPreDropVacuum = phase === 'playing' && localBeatNow === 31;
 
   if (phase === 'playing' && wholeBeat !== prevWholeBeatForVisuals) {
@@ -969,12 +987,10 @@ function drawWorld(simDt: number): void {
     }
   }
   kickPulse = Math.max(0, kickPulse - simDt * 4.5);
-  heroSlashAnim = Math.max(0, heroSlashAnim - simDt * 5.2);
+  railFlash = Math.max(0, railFlash - simDt * 5.8);
+  heroSlashAnim = Math.max(0, heroSlashAnim - simDt * 5.4);
   starSeed += simDt * (clock.getBpm() / 120);
 
-  for (const laneKey of [-1, 0, 1] as const) {
-    laneFlash[laneKey] = Math.max(0, laneFlash[laneKey] - simDt * 5.2);
-  }
   for (let i = 0; i < recentTimings.length; i++) {
     recentTimings[i].age += simDt;
   }
@@ -997,12 +1013,11 @@ function drawWorld(simDt: number): void {
   ctx.fillRect(0, 0, viewW, viewH);
 
   const shake = juice.getShakeOffset();
-  const cx = viewW * 0.5;
+  const { cx, trackTopY, strikeY, railHalfW } = getRailGeometry();
   const hy = viewH * 0.25;
-  const strikeY = viewH * 0.72;
+  const camZoom = 1 + kickPulse * (0.014 + Math.min(0.022, combo * 0.0004));
 
-  const camZoom = 1 + kickPulse * (0.015 + Math.min(0.025, combo * 0.0005));
-
+  // 1) Backdrop & horizon halo ONLY inside camZoom so note geometry & strikeY stay 100% locked!
   ctx.save();
   ctx.translate(shake.x + cx, shake.y + hy);
   ctx.scale(camZoom, camZoom);
@@ -1010,15 +1025,7 @@ function drawWorld(simDt: number): void {
 
   drawStageBackdrop(stage, cx, hy, beatPhase);
 
-  if (isPreDropVacuum) {
-    ctx.save();
-    ctx.fillStyle = 'rgba(4, 6, 16, 0.45)';
-    ctx.fillRect(0, 0, viewW, viewH);
-    ctx.restore();
-  }
-
-  // Beat-reactive Halo at horizon
-  const haloR = Math.min(viewW, viewH) * 0.14 * (1 + kickPulse * 0.24);
+  const haloR = Math.min(viewW, viewH) * 0.14 * (1 + kickPulse * 0.22);
   const haloGrad = ctx.createRadialGradient(cx, hy, haloR * 0.1, cx, hy, haloR * 1.65);
   haloGrad.addColorStop(0, stage.primary);
   haloGrad.addColorStop(0.55, `${stage.secondary}88`);
@@ -1027,98 +1034,133 @@ function drawWorld(simDt: number): void {
   ctx.beginPath();
   ctx.arc(cx, hy, haloR * 1.65, 0, Math.PI * 2);
   ctx.fill();
-
-  // Perspective 3D Highway
-  const bottomHalfW = Math.min(viewW * 0.44, 340);
-  const topHalfW = bottomHalfW * 0.14;
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(cx - topHalfW, hy);
-  ctx.lineTo(cx + topHalfW, hy);
-  ctx.lineTo(cx + bottomHalfW, viewH + 20);
-  ctx.lineTo(cx - bottomHalfW, viewH + 20);
-  ctx.closePath();
-  ctx.fillStyle = 'rgba(6, 10, 26, 0.76)';
-  ctx.fill();
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = isPreDropVacuum ? '#fde047' : feverBeatsLeft > 0 ? '#facc15' : stage.primary;
-  ctx.stroke();
-
-  if ((combo >= 10 || feverBeatsLeft > 0) && !isPreDropVacuum) {
-    drawHighwayEqualizerWings(cx, hy, strikeY, topHalfW, bottomHalfW, stage, beatPhase);
-  }
-
-  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-  ctx.lineWidth = 1.5;
-  for (const lane of [-1, 0, 1] as const) {
-    const endPos = getTargetScreenPos(lane, 1);
-    ctx.beginPath();
-    ctx.moveTo(cx + lane * topHalfW * 0.36, hy);
-    ctx.lineTo(endPos.x, strikeY);
-    ctx.stroke();
-  }
-
-  const startBeatBar = Math.floor(liveBeat);
-  for (let b = startBeatBar; b <= startBeatBar + LEAD_BEATS + 1; b++) {
-    const progress = 1 - (b - liveBeat) / LEAD_BEATS;
-    if (progress < 0 || progress > 1.25) continue;
-    const eased = Math.pow(progress, 1.12);
-    const y = hy + (strikeY - hy) * eased;
-    const halfW = topHalfW + (bottomHalfW * ((strikeY - hy) / (viewH - hy)) - topHalfW) * eased;
-    ctx.strokeStyle = b % 4 === 0 ? `${stage.primary}99` : 'rgba(255,255,255,0.18)';
-    ctx.lineWidth = b % 4 === 0 ? 3 : 1.5;
-    ctx.beginPath();
-    ctx.moveTo(cx - halfW, y);
-    ctx.lineTo(cx + halfW, y);
-    ctx.stroke();
-  }
   ctx.restore();
 
-  // Pre-Drop Vacuum cue!
+  // 2) Rock-Solid Constant-Velocity Rhythm Rail & Receptor
+  ctx.save();
+  ctx.translate(shake.x, shake.y);
+
   if (isPreDropVacuum) {
     ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '900 22px system-ui, -apple-system, sans-serif';
-    ctx.shadowColor = '#fde047';
-    ctx.shadowBlur = 16;
-    ctx.fillStyle = '#fde047';
-    ctx.fillText(
-      t('⚡ DROP 대기! BEAT 1에 맞춰 치세요!', '⚡ WAIT FOR THE CLUB DROP!'),
-      cx,
-      viewH * 0.44
-    );
+    ctx.fillStyle = 'rgba(4, 6, 16, 0.48)';
+    ctx.fillRect(0, 0, viewW, viewH);
     ctx.restore();
   }
 
-  // 3 Dedicated Circular Lane Receptors at strikeY
+  // Side Equalizer Wings flanking the Rhythm Rail
+  if ((combo >= 8 || feverBeatsLeft > 0) && !isPreDropVacuum) {
+    drawRailEqualizerWings(cx, trackTopY, strikeY, railHalfW, stage, beatPhase);
+  }
+
+  const railColor = isPreDropVacuum ? '#fde047' : feverBeatsLeft > 0 ? '#facc15' : stage.primary;
+
+  // Rail glass surface & double neon frame
+  ctx.save();
+  const railGrad = ctx.createLinearGradient(0, trackTopY, 0, viewH);
+  railGrad.addColorStop(0, 'rgba(6, 10, 26, 0.32)');
+  railGrad.addColorStop(0.18, 'rgba(6, 10, 26, 0.84)');
+  railGrad.addColorStop(1, 'rgba(6, 10, 26, 0.92)');
+  ctx.fillStyle = railGrad;
+  ctx.fillRect(cx - railHalfW, trackTopY, railHalfW * 2, viewH - trackTopY);
+
+  // Subtle center spine guide
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx, trackTopY);
+  ctx.lineTo(cx, strikeY);
+  ctx.stroke();
+
+  // Left & Right Neon Rails
+  ctx.shadowColor = railColor;
+  ctx.shadowBlur = 14;
+  ctx.strokeStyle = railColor;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(cx - railHalfW, trackTopY);
+  ctx.lineTo(cx - railHalfW, viewH);
+  ctx.moveTo(cx + railHalfW, trackTopY);
+  ctx.lineTo(cx + railHalfW, viewH);
+  ctx.stroke();
+  ctx.restore();
+
+  // Constant-speed Beat & Half-Beat Grid Markers
+  const startBeatBar = Math.floor(liveBeat);
+  const endBeatBar = Math.ceil(liveBeat + LEAD_BEATS);
+  for (let b = startBeatBar; b <= endBeatBar; b++) {
+    const progress = 1 - (b - liveBeat) / LEAD_BEATS;
+    if (progress >= 0.02 && progress <= 1.15) {
+      const y = getNoteScreenY(progress);
+      const isMeasureStart =
+        b >= RUN_START_COUNTIN_BEATS && (b - RUN_START_COUNTIN_BEATS) % 4 === 0;
+      ctx.strokeStyle = isMeasureStart ? `${stage.primary}bb` : 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = isMeasureStart ? 2.5 : 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cx - railHalfW + 4, y);
+      ctx.lineTo(cx + railHalfW - 4, y);
+      ctx.stroke();
+    }
+
+    // Half-beat (0.5) edge tick marks for instant 8th-note visual grouping
+    const progressHalf = 1 - (b + 0.5 - liveBeat) / LEAD_BEATS;
+    if (progressHalf >= 0.04 && progressHalf <= 1.1) {
+      const yHalf = getNoteScreenY(progressHalf);
+      ctx.strokeStyle = `${stage.secondary}77`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - railHalfW + 2, yHalf);
+      ctx.lineTo(cx - railHalfW + 14, yHalf);
+      ctx.moveTo(cx + railHalfW - 14, yHalf);
+      ctx.lineTo(cx + railHalfW - 2, yHalf);
+      ctx.stroke();
+    }
+  }
+
+  // Rock-Solid Judge Line & Centered Circular Metronome Receptor
   const receptorColor = feverBeatsLeft > 0 ? '#facc15' : stage.primary;
-  for (const lane of [-1, 0, 1] as const) {
-    const rPos = getTargetScreenPos(lane, 1);
-    const flash = laneFlash[lane];
-    const baseR = 30 + kickPulse * 4 + flash * 8;
+  ctx.save();
+  ctx.strokeStyle = railFlash > 0.12 ? '#ffffff' : `${receptorColor}dd`;
+  ctx.lineWidth = 4 + railFlash * 4;
+  ctx.shadowColor = receptorColor;
+  ctx.shadowBlur = 12 + railFlash * 10;
+  ctx.beginPath();
+  ctx.moveTo(cx - railHalfW, strikeY);
+  ctx.lineTo(cx + railHalfW, strikeY);
+  ctx.stroke();
+  ctx.restore();
 
-    ctx.save();
-    ctx.fillStyle = flash > 0.05 ? `${receptorColor}44` : 'rgba(255,255,255,0.05)';
-    ctx.beginPath();
-    ctx.arc(rPos.x, rPos.y, baseR, 0, Math.PI * 2);
-    ctx.fill();
+  // Metronome Contracting Outer Pulse Ring (flashes bright white at beat 0!)
+  const metroR = 32 + (1 - beatPhase) * 18;
+  ctx.save();
+  ctx.strokeStyle = beatPhase < 0.14 ? '#ffffff' : `${receptorColor}66`;
+  ctx.lineWidth = beatPhase < 0.14 ? 3 : 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, strikeY, metroR, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
 
-    ctx.strokeStyle = flash > 0.1 ? '#ffffff' : receptorColor;
-    ctx.lineWidth = flash > 0.1 ? 4.5 : 2.8;
-    ctx.beginPath();
-    ctx.arc(rPos.x, rPos.y, baseR, 0, Math.PI * 2);
-    ctx.stroke();
+  // Drum Receptor Core
+  const recR = 32 + railFlash * 7;
+  ctx.save();
+  ctx.fillStyle = railFlash > 0.08 ? `${receptorColor}55` : 'rgba(8, 12, 28, 0.72)';
+  ctx.beginPath();
+  ctx.arc(cx, strikeY, recR, 0, Math.PI * 2);
+  ctx.fill();
 
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(rPos.x, rPos.y, baseR * 0.45, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-  }
+  ctx.strokeStyle = railFlash > 0.1 ? '#ffffff' : receptorColor;
+  ctx.lineWidth = railFlash > 0.1 ? 4.5 : 3;
+  ctx.beginPath();
+  ctx.arc(cx, strikeY, recR, 0, Math.PI * 2);
+  ctx.stroke();
 
-  // Glowing Additive Plasma Stream Ribbons connecting consecutive notes (<= 0.55 beats apart)
+  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(cx, strikeY, 14, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Glowing Vertical Plasma Energy Beam connecting rapid 0.5-beat note bursts
   const visible = enemies
     .filter((e) => !e.resolved)
     .sort((a, b) => a.targetBeat - b.targetBeat);
@@ -1134,118 +1176,205 @@ function drawWorld(simDt: number): void {
       if (beatGap <= 0 || beatGap > 0.55) continue;
       const progA = 1 - (a.targetBeat - liveBeat) / a.leadBeats;
       const progB = 1 - (b.targetBeat - liveBeat) / b.leadBeats;
-      if (progA < -0.02 || progB > 1.3) continue;
-      const posA = getTargetScreenPos(a.lane, Math.max(0.02, progA));
-      const posB = getTargetScreenPos(b.lane, Math.max(0.02, progB));
+      if (progA < -0.02 || progB > 1.2) continue;
+      const yA = getNoteScreenY(Math.max(0, progA));
+      const yB = getNoteScreenY(Math.max(0, progB));
 
       ctx.strokeStyle = stage.secondary;
-      ctx.globalAlpha = 0.65;
-      ctx.lineWidth = 11;
+      ctx.globalAlpha = 0.6;
+      ctx.lineWidth = 10;
       ctx.beginPath();
-      ctx.moveTo(posA.x, posA.y);
-      ctx.lineTo(posB.x, posB.y);
+      ctx.moveTo(cx, yA);
+      ctx.lineTo(cx, yB);
       ctx.stroke();
 
       ctx.strokeStyle = '#ffffff';
       ctx.globalAlpha = 0.9;
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(posA.x, posA.y);
-      ctx.lineTo(posB.x, posB.y);
+      ctx.moveTo(cx, yA);
+      ctx.lineTo(cx, yB);
       ctx.stroke();
     }
     ctx.restore();
   }
 
-  // Draw approaching targets (back-to-front)
+  // Approaching Taiko x Cyber Targets (constant velocity, scale = 1.0, back-to-front)
   for (let i = visible.length - 1; i >= 0; i--) {
     const e = visible[i];
     const progress = 1 - (e.targetBeat - liveBeat) / e.leadBeats;
-    if (progress < -0.05 || progress > 1.35) continue;
+    if (progress < -0.04 || progress > 1.25) continue;
 
-    const pos = getTargetScreenPos(e.lane, Math.max(0.02, progress));
+    const y = getNoteScreenY(progress);
+    const enterAlpha = progress < 0.14 ? Math.max(0, (progress + 0.04) / 0.18) : 1;
     const isDrop = e.kind === 'drop';
-    const baseSize = isDrop ? 44 : e.kind === 'heavy' ? 36 : e.kind === 'twin' ? 25 : 29;
-    const r = baseSize * pos.scale;
-    const color = isDrop
-      ? '#fde047'
-      : e.kind === 'heavy'
-        ? '#facc15'
-        : e.kind === 'twin'
-          ? stage.secondary
-          : stage.primary;
-
-    const beatsAway = Math.max(0, e.targetBeat - liveBeat);
-    if (beatsAway <= 2.2) {
-      const approachScale = 1 + beatsAway * 0.85;
-      ctx.save();
-      ctx.strokeStyle = color;
-      ctx.globalAlpha = Math.max(0.28, 1 - beatsAway * 0.36);
-      ctx.lineWidth = isDrop ? 4.5 : 3;
-      ctx.beginPath();
-      ctx.arc(pos.x, pos.y, r * approachScale, 0, Math.PI * 2);
-      ctx.stroke();
-      if (isDrop) {
-        ctx.strokeStyle = '#ff2e93';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(pos.x, pos.y, r * (approachScale * 0.85), 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
+    const isHeavy = e.kind === 'heavy';
+    const isTwin = e.kind === 'twin';
 
     ctx.save();
-    ctx.translate(pos.x, pos.y);
-    ctx.rotate((liveBeat + e.id) * 0.85);
+    ctx.globalAlpha = enterAlpha;
+
+    if (isDrop) {
+      // Full-rail DROP SLAM BAR
+      ctx.fillStyle = 'rgba(253, 224, 71, 0.28)';
+      ctx.fillRect(cx - railHalfW + 4, y - 8, railHalfW * 2 - 8, 16);
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx - railHalfW + 2, y);
+      ctx.lineTo(cx + railHalfW - 2, y);
+      ctx.stroke();
+    } else if (isHeavy) {
+      // Wide gold wing-bars for DAI-DON heavy hits
+      const wingHalf = railHalfW * 0.82;
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.34)';
+      ctx.fillRect(cx - wingHalf, y - 5, wingHalf * 2, 10);
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cx - wingHalf, y - 5, wingHalf * 2, 10);
+    }
+
+    const r = isDrop ? 40 : isHeavy ? 34 : isTwin ? 23 : 27;
+    const color = isDrop
+      ? '#fde047'
+      : isHeavy
+        ? '#facc15'
+        : isTwin
+          ? '#00f5d4'
+          : '#ff3366';
+
+    // Approach guide ring when within 1.5 beats
+    const beatsAway = Math.max(0, e.targetBeat - liveBeat);
+    if (beatsAway <= 1.5) {
+      const approachScale = 1 + beatsAway * 0.72;
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = enterAlpha * Math.max(0.28, 1 - beatsAway * 0.45);
+      ctx.lineWidth = isDrop ? 4 : 2.5;
+      ctx.beginPath();
+      ctx.arc(cx, y, r * approachScale, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.globalAlpha = enterAlpha;
+    ctx.translate(cx, y);
     ctx.fillStyle = color;
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = isDrop ? 3.5 : 2.5;
-    ctx.beginPath();
+    ctx.lineWidth = isDrop ? 3.8 : 3;
+
     if (isDrop) {
-      // 8-point Prismatic Rave Drop Star
+      ctx.rotate(liveBeat * 0.9);
+      ctx.beginPath();
       for (let k = 0; k < 16; k++) {
         const ang = (Math.PI * 2 * k) / 16;
-        const rad = k % 2 === 0 ? r * 1.15 : r * 0.56;
+        const rad = k % 2 === 0 ? r * 1.1 : r * 0.56;
         const px = Math.cos(ang) * rad;
         const py = Math.sin(ang) * rad;
         if (k === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       }
-    } else if (e.kind === 'heavy') {
-      for (let k = 0; k < 6; k++) {
-        const ang = (Math.PI * 2 * k) / 6;
-        const px = Math.cos(ang) * r;
-        const py = Math.sin(ang) * r;
-        if (k === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-    } else if (e.kind === 'twin') {
-      ctx.moveTo(0, -r * 1.15);
-      ctx.lineTo(r * 0.95, 0);
-      ctx.lineTo(0, r * 1.15);
-      ctx.lineTo(-r * 0.95, 0);
-    } else {
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ff2e93';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (isHeavy) {
+      ctx.beginPath();
       ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#070914';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (isTwin) {
+      // Electric Cyan KA Diamond + inner spark
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.12);
+      ctx.lineTo(r * 1.05, 0);
+      ctx.lineTo(0, r * 1.12);
+      ctx.lineTo(-r * 1.05, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Neon Crimson DON Circle + tactile inner drum ring
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(7, 9, 20, 0.85)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+      ctx.stroke();
     }
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#070914';
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
-    ctx.fill();
     ctx.restore();
   }
 
-  drawHeroAndSlash(cx, strikeY + 46, stage, kickPulse);
+  // Audio-Visual Count-In & Pre-Drop Countdown Callouts
+  if (phase === 'playing') {
+    let calloutText = '';
+    let calloutColor = stage.primary;
+    let calloutScale = 1 + kickPulse * 0.28;
+
+    if (liveBeat < RUN_START_COUNTIN_BEATS) {
+      calloutColor = wholeBeat === RUN_START_COUNTIN_BEATS - 1 ? '#fde047' : '#ffffff';
+      calloutText =
+        wholeBeat <= 0 ? 'GET READY' : wholeBeat === 1 ? '3' : wholeBeat === 2 ? '2' : '1';
+    } else if (liveBeat < RUN_START_COUNTIN_BEATS + 0.65) {
+      calloutText = 'GO!!';
+      calloutColor = '#00f5d4';
+      calloutScale = 1.2 + (1 - (liveBeat - RUN_START_COUNTIN_BEATS) / 0.65) * 0.35;
+    } else if (localBeatNow === 28) {
+      calloutText = 'DROP IN 3';
+      calloutColor = '#fde047';
+    } else if (localBeatNow === 29) {
+      calloutText = 'DROP IN 2';
+      calloutColor = '#fde047';
+    } else if (localBeatNow === 30) {
+      calloutText = 'DROP IN 1';
+      calloutColor = '#ff2e93';
+    } else if (localBeatNow === 31) {
+      calloutText = t('⚡ VACUUM · BEAT 1에 쳐라!', '⚡ VACUUM · HIT THE DROP!');
+      calloutColor = '#fde047';
+    }
+
+    if (calloutText) {
+      ctx.save();
+      ctx.translate(cx, viewH * 0.42);
+      ctx.scale(calloutScale, calloutScale);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font =
+        calloutText.length <= 4
+          ? '900 54px system-ui, -apple-system, sans-serif'
+          : '900 24px system-ui, -apple-system, sans-serif';
+      ctx.shadowColor = calloutColor;
+      ctx.shadowBlur = 20;
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = 'rgba(5, 8, 22, 0.92)';
+      ctx.strokeText(calloutText, 0, 0);
+      ctx.fillStyle = calloutColor;
+      ctx.fillText(calloutText, 0, 0);
+      ctx.restore();
+    }
+  }
+
+  drawHeroAndSlash(cx, strikeY + 48, stage, kickPulse);
 
   if (phase === 'playing') {
-    drawPrecisionMeter(cx, Math.min(viewH - 30, strikeY + 98));
+    drawPrecisionMeter(cx, Math.min(viewH - 28, strikeY + 100));
   }
 
   juice.drawWorldEffects(ctx);
+  ctx.restore();
 
   if (juice.chromaticPulse > 0.04) {
     ctx.save();
@@ -1259,33 +1388,29 @@ function drawWorld(simDt: number): void {
     ctx.restore();
   }
 
-  ctx.restore();
   juice.drawScreenFlash(ctx, viewW, viewH);
 }
 
-function drawHighwayEqualizerWings(
+function drawRailEqualizerWings(
   cx: number,
-  hy: number,
+  trackTopY: number,
   strikeY: number,
-  topHalfW: number,
-  bottomHalfW: number,
+  railHalfW: number,
   stage: StageThemeSpec,
   beatPhase: number
 ): void {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  const count = 9;
+  const count = 10;
   for (let i = 0; i < count; i++) {
     const frac = (i + 0.5) / count;
-    const eased = Math.pow(frac, 1.12);
-    const y = hy + (strikeY - hy) * eased;
-    const edgeHalf = topHalfW + (bottomHalfW * ((strikeY - hy) / (viewH - hy)) - topHalfW) * eased;
-    const energy = 0.35 + 0.65 * Math.abs(Math.sin(starSeed * 3.5 + i * 0.9 - beatPhase * Math.PI));
-    const len = (14 + 34 * energy) * (0.45 + 0.55 * eased);
+    const y = trackTopY + (strikeY - trackTopY) * frac;
+    const energy = 0.3 + 0.7 * Math.abs(Math.sin(starSeed * 3.5 + i * 0.9 - beatPhase * Math.PI));
+    const len = 12 + 34 * energy;
     ctx.fillStyle = i % 2 === 0 ? stage.primary : stage.secondary;
-    ctx.globalAlpha = 0.45 + 0.35 * kickPulse;
-    ctx.fillRect(cx - edgeHalf - len - 6, y - 3, len, 6);
-    ctx.fillRect(cx + edgeHalf + 6, y - 3, len, 6);
+    ctx.globalAlpha = 0.42 + 0.35 * kickPulse;
+    ctx.fillRect(cx - railHalfW - len - 8, y - 3, len, 6);
+    ctx.fillRect(cx + railHalfW + 8, y - 3, len, 6);
   }
   ctx.restore();
 }
@@ -1525,7 +1650,6 @@ function drawHeroAndSlash(
   const bladeColor = feverBeatsLeft > 0 ? '#facc15' : stage.primary;
 
   if (heroSlashAnim > 0.02) {
-    const slashCenterX = heroSlashX || cx;
     ctx.save();
     ctx.globalAlpha = heroSlashAnim;
     ctx.strokeStyle = bladeColor;
@@ -1534,7 +1658,7 @@ function drawHeroAndSlash(
     ctx.beginPath();
     const startA = heroSlashDir > 0 ? Math.PI * 1.12 : Math.PI * 1.88;
     const endA = heroSlashDir > 0 ? Math.PI * 1.88 : Math.PI * 1.12;
-    ctx.arc(slashCenterX, heroY - 30, 92, Math.min(startA, endA), Math.max(startA, endA));
+    ctx.arc(cx, heroY - 30, 88, Math.min(startA, endA), Math.max(startA, endA));
     ctx.stroke();
 
     ctx.strokeStyle = '#ffffff';
@@ -1544,21 +1668,21 @@ function drawHeroAndSlash(
   }
 
   ctx.save();
-  ctx.translate(cx, heroY - pulse * 5);
+  ctx.translate(cx, heroY - pulse * 4);
   ctx.fillStyle = '#0f172a';
   ctx.strokeStyle = bladeColor;
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.moveTo(0, -30);
-  ctx.lineTo(22, 16);
-  ctx.lineTo(0, 7);
-  ctx.lineTo(-22, 16);
+  ctx.moveTo(0, -28);
+  ctx.lineTo(20, 14);
+  ctx.lineTo(0, 6);
+  ctx.lineTo(-20, 14);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = stage.secondary;
-  ctx.fillRect(-9, -9, 18, 5);
+  ctx.fillRect(-8, -8, 16, 4);
   ctx.restore();
 }
 
@@ -1572,16 +1696,15 @@ function stepGame(): void {
   if (phase === 'playing' && audio.isReady) {
     scheduleAudioAndEnemies();
 
-    const offsetSec = getStudioPrefs().audioOffsetMs / 1000;
-    const currentAdjustedAudioTime = getHeardAudioTime() - offsetSec;
+    const currentSyncedTime = getSyncedAudioTime();
 
     for (let i = enemies.length - 1; i >= 0; i--) {
       const e = enemies[i];
-      if (!e.resolved && (currentAdjustedAudioTime - e.targetTimeSec) * 1000 > GREAT_MS + 12) {
+      if (!e.resolved && (currentSyncedTime - e.targetTimeSec) * 1000 > GREAT_MS + 12) {
         handleMissedEnemy(e);
         if (phase !== 'playing') break;
       }
-      if (e.resolved && currentAdjustedAudioTime - e.targetTimeSec > 0.6) {
+      if (e.resolved && currentSyncedTime - e.targetTimeSec > 0.6) {
         enemies.splice(i, 1);
       }
     }
@@ -1605,8 +1728,10 @@ window.addEventListener('keydown', (ev) => {
   if (ev.repeat) return;
   if (
     ev.code === 'Space' ||
+    ev.code === 'KeyD' ||
     ev.code === 'KeyF' ||
     ev.code === 'KeyJ' ||
+    ev.code === 'KeyK' ||
     ev.code === 'KeyZ' ||
     ev.code === 'KeyX'
   ) {
@@ -1624,13 +1749,13 @@ window.addEventListener('keydown', (ev) => {
 
 function togglePause(): void {
   if (phase === 'playing') {
-    pauseStartedAudioTime = getHeardAudioTime();
+    pauseStartedAudioTime = getSyncedAudioTime();
     phase = 'paused';
     monetization.signalGameplayStop();
   } else if (phase === 'paused') {
     const currentBeatAtPause = clock.getBeat(pauseStartedAudioTime);
     const curBpm = clock.getBpm();
-    clock.reset(curBpm, getHeardAudioTime() - currentBeatAtPause * (60 / curBpm));
+    clock.reset(curBpm, getSyncedAudioTime() - currentBeatAtPause * (60 / curBpm));
     for (let i = 0; i < enemies.length; i++) {
       enemies[i].targetTimeSec = clock.getTimeForBeat(enemies[i].targetBeat);
     }
@@ -1674,7 +1799,7 @@ reviveBtn.addEventListener('click', async () => {
     shields = 3;
     const liveBeatNow = clock.getBeat(pauseStartedAudioTime);
     const curBpm = clock.getBpm();
-    clock.reset(curBpm, getHeardAudioTime() - liveBeatNow * (60 / curBpm));
+    clock.reset(curBpm, getSyncedAudioTime() - liveBeatNow * (60 / curBpm));
     for (let i = 0; i < enemies.length; i++) {
       enemies[i].targetTimeSec = clock.getTimeForBeat(enemies[i].targetBeat);
       if (enemies[i].targetBeat <= liveBeatNow + 1.5) {
@@ -1718,7 +1843,7 @@ shareCardBtn.addEventListener('click', () => {
     {
       gameId: GAME_ID,
       title: 'PULSE HERO',
-      subtitle: lang === 'ko' ? '클럽 드랍 리듬 액션 슬래셔' : 'CLUB DROP RHYTHM SLASHER',
+      subtitle: lang === 'ko' ? '아케이드 리듬 액션' : 'ARCADE RHYTHM ACTION',
       theme: 'cyber',
       accentColor: stageSpec.primary,
       secondaryColor: stageSpec.secondary,

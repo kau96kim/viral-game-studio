@@ -60,9 +60,13 @@ async function runTests() {
     const { buildChallengeUrl, decodeChallengePayload, encodeChallengePayload } = await load(
       'src/core/challenge.ts'
     );
-    const { BEATS_PER_STAGE, computePulseHeroRank, getEnemyEventsForBeat, getStageSpec } = await load(
-      'src/games/pulse-hero/patterns.ts'
-    );
+    const {
+      BEATS_PER_STAGE,
+      computePulseHeroRank,
+      getEnemyEventsForBeat,
+      getLeadNoteAtStep,
+      getStageSpec
+    } = await load('src/games/pulse-hero/patterns.ts');
     const {
       applyClear,
       BOARD_COLS,
@@ -132,6 +136,18 @@ async function runTests() {
       assert.strictEqual(spec.jamMelody.length, 16);
       assert.strictEqual(spec.arpNotes.length, 16);
       assert.strictEqual(spec.chordRoots.length, 4);
+      assert.strictEqual(spec.leadNotes64.length, 64, `Stage ${s} must define 64-step lead hook`);
+      assert(
+        [
+          'samurai_tech',
+          'euro_apple',
+          'maup_brass',
+          'boris_pluck',
+          'fred_anthem',
+          'acid_psy'
+        ].includes(spec.leadVoice),
+        `Invalid leadVoice ${spec.leadVoice} at stage ${s}`
+      );
       if (s >= 4 && s <= 18) {
         seenMelodies.add(spec.jamMelody.join(','));
         seenGenres.add(spec.subgenreLabel);
@@ -145,6 +161,11 @@ async function runTests() {
         const evs = getEnemyEventsForBeat(s, b);
         if (b === 31) {
           assert.strictEqual(evs.length, 0, `Stage ${s} beat 31 must be empty Pre-Drop Vacuum`);
+          assert.strictEqual(
+            getLeadNoteAtStep(spec, b, 0),
+            null,
+            `Stage ${s} beat 31 lead must be silent vacuum`
+          );
         }
         if (b === 0 && s >= 1) {
           assert(evs.length === 1 && evs[0].kind === 'drop', `Stage ${s} beat 0 must spawn Beat-1 Club Drop`);
@@ -165,6 +186,13 @@ async function runTests() {
         for (const ev of evs) {
           assert(Number.isFinite(ev.jamMidi) && ev.jamMidi >= 48, `Invalid jamMidi ${ev.jamMidi}`);
           assert(Number.isFinite(ev.chordRoot) && ev.chordRoot >= 30, `Invalid chordRoot ${ev.chordRoot}`);
+          // 1:1 Chart-to-Melody Lock Invariant: every target lands on an exact audible lead onset!
+          const stepIndex = ev.offsetInBeat === 0.5 ? 2 : 0;
+          const lockedLead = getLeadNoteAtStep(spec, b, stepIndex);
+          assert(
+            lockedLead !== null && lockedLead.midi >= 48,
+            `Stage ${s} beat ${b} step ${stepIndex} spawned note on a melodic rest!`
+          );
         }
         const sig = evs.map((e) => `${e.offsetInBeat}:${e.kind}:${e.lane}`).join('|');
         if (b < 8) bar0Sig.push(sig);
@@ -172,13 +200,11 @@ async function runTests() {
         stageHits += evs.length;
       }
       assert(stageHits >= 12, `Stage ${s} has too few hits: ${stageHits}`);
-      if (s >= 3) {
-        assert.notStrictEqual(
-          bar0Sig.join(';'),
-          bar2Sig.join(';'),
-          `Stage ${s} Bar 0 and Bar 2 must evolve rather than cloning a static 8-beat loop`
-        );
-      }
+      assert.notStrictEqual(
+        bar0Sig.join(';'),
+        bar2Sig.join(';'),
+        `Stage ${s} Bar 0 and Bar 2 must evolve rather than cloning a static loop`
+      );
     }
     assert(getStageSpec(17).bpm > getStageSpec(5).bpm, 'BPM must keep escalating past Stage 5 through 18');
     assert(seenMelodies.size >= 10, `Stages 4..18 must feature diverse melodies (got ${seenMelodies.size})`);

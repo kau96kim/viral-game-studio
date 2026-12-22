@@ -82,10 +82,47 @@ const WAVE_THEMES: Omit<PixelWaveTheme, 'waveIndex'>[] = [
   }
 ];
 
+export interface PixelWaveDifficultySpec {
+  waveIndex: number;
+  bpm: number;
+  seededPairs: number;
+  clearRemainingThreshold: number;
+  waveClearBonusSec: number;
+  refillBonusSec: number;
+  onBeatWindowMs: number;
+  minInitialRectMoves: number;
+}
+
+export function getWaveDifficultySpec(waveIndex: number): PixelWaveDifficultySpec {
+  const safe = Math.max(0, Math.floor(waveIndex));
+  const bpm = Math.min(182, 126 + safe * 4);
+  const seededPairs = safe === 0 ? 4 : safe === 1 ? 2 : safe === 2 ? 1 : 0;
+  const clearRemainingThreshold = safe === 0 ? 8 : safe === 1 ? 6 : safe === 2 ? 4 : 2;
+  const waveClearBonusSec = safe === 0 ? 5.0 : safe === 1 ? 4.2 : safe === 2 ? 3.5 : 2.8;
+  const refillBonusSec = safe === 0 ? 3.0 : safe === 1 ? 2.4 : safe === 2 ? 1.8 : 1.2;
+  const onBeatWindowMs =
+    safe === 0 ? 140 : safe === 1 ? 132 : safe === 2 ? 124 : safe === 3 ? 115 : 108;
+  const minInitialRectMoves = safe === 0 ? 10 : safe <= 2 ? 8 : 6;
+  return {
+    waveIndex: safe,
+    bpm,
+    seededPairs,
+    clearRemainingThreshold,
+    waveClearBonusSec,
+    refillBonusSec,
+    onBeatWindowMs,
+    minInitialRectMoves
+  };
+}
+
 export function getPixelWaveTheme(waveIndex: number): PixelWaveTheme {
   const safe = Math.max(0, Math.floor(waveIndex));
   const tmpl = WAVE_THEMES[safe % WAVE_THEMES.length];
-  return { waveIndex: safe, ...tmpl };
+  return {
+    waveIndex: safe,
+    ...tmpl,
+    bpm: getWaveDifficultySpec(safe).bpm
+  };
 }
 
 export function createEmptyGrid(): PixelGrid {
@@ -293,14 +330,22 @@ export function applyClear(
 }
 
 /**
- * Generates an enjoyable 7x8 digit board weighted toward clean Sum-to-10 combos
- * and verifies at least 8 rectangle moves exist immediately.
+ * Generates an enjoyable 7x8 digit board scaled by wave difficulty
+ * and verifies minimum contiguous rectangle moves exist immediately.
  */
-export function generateBalancedBoard(rng: () => number = Math.random): PixelGrid {
-  // Weighted digit pool (slightly favoring 1..6 so 3-tile & 2-tile 10s flow naturally)
-  const pool = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9];
+export function generateBalancedBoard(
+  rng: () => number = Math.random,
+  waveIndex = 0
+): PixelGrid {
+  const spec = getWaveDifficultySpec(waveIndex);
+  const pool =
+    spec.waveIndex === 0
+      ? [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9]
+      : spec.waveIndex <= 2
+        ? [1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 6, 7, 7, 8, 8, 9, 9]
+        : [1, 1, 2, 2, 3, 3, 4, 6, 7, 7, 8, 8, 8, 9, 9];
 
-  for (let attempt = 0; attempt < 25; attempt++) {
+  for (let attempt = 0; attempt < 45; attempt++) {
     const grid = createEmptyGrid();
     for (let r = 0; r < BOARD_ROWS; r++) {
       for (let c = 0; c < BOARD_COLS; c++) {
@@ -309,8 +354,8 @@ export function generateBalancedBoard(rng: () => number = Math.random): PixelGri
       }
     }
 
-    // Seed 4 guaranteed adjacent Sum-10 pairs/triples for instant flow
-    for (let k = 0; k < 4; k++) {
+    // Seed wave-scaled adjacent Sum-10 pairs (4 -> 2 -> 1 -> 0 on Wave 4+)
+    for (let k = 0; k < spec.seededPairs; k++) {
       const r = Math.floor(rng() * (BOARD_ROWS - 1));
       const c = Math.floor(rng() * (BOARD_COLS - 1));
       const a = 1 + Math.floor(rng() * 8); // 1..8
@@ -323,7 +368,7 @@ export function generateBalancedBoard(rng: () => number = Math.random): PixelGri
     }
 
     const moves = findValidMoves(grid);
-    if (moves.rectMoves.length >= 8) {
+    if (moves.rectMoves.length >= spec.minInitialRectMoves) {
       return grid;
     }
   }

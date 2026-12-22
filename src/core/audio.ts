@@ -1625,6 +1625,179 @@ export class StudioAudioEngine {
   }
 
   /**
+   * Snappy Fred again.. UK garage / breakbeat snare with optional short ghost note.
+   */
+  playUkBreakSnare(time: number, level = 0.34, ghost = false): void {
+    const club = this.getClubDest();
+    if (!club) return;
+    const { ctx, backing, fx } = club;
+    const dur = ghost ? 0.048 : 0.115;
+    const peak = ghost ? level * 0.48 : level;
+
+    const body = ctx.createOscillator();
+    const bg = ctx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(ghost ? 250 : 220, time);
+    body.frequency.exponentialRampToValueAtTime(135, time + dur * 0.72);
+    bg.gain.setValueAtTime(0.001, time);
+    bg.gain.linearRampToValueAtTime(peak * 0.75, time + 0.003);
+    bg.gain.exponentialRampToValueAtTime(0.001, time + dur);
+    body.connect(bg);
+    bg.connect(backing);
+    body.start(time);
+    body.stop(time + dur + 0.01);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(ghost ? 2800 : 2400, time);
+      bp.Q.value = ghost ? 2.6 : 1.7;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.001, time);
+      ng.gain.linearRampToValueAtTime(peak, time + 0.002);
+      ng.gain.exponentialRampToValueAtTime(0.001, time + dur);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(backing);
+      if (!ghost) {
+        const sendG = ctx.createGain();
+        sendG.gain.setValueAtTime(0.18, time);
+        ng.connect(sendG);
+        sendG.connect(fx);
+      }
+      src.start(time);
+      src.stop(time + dur + 0.012);
+    }
+  }
+
+  /**
+   * Warm Mau P / Berlin warehouse tom bounce for bar-end kick-dropout fills.
+   */
+  playClubTomFill(time: number, freqHz = 115, pan = 0, level = 0.32): void {
+    const club = this.getClubDest();
+    if (!club) return;
+    const { ctx, backing } = club;
+    const base = Math.max(55, freqHz);
+
+    const osc = ctx.createOscillator();
+    const tri = ctx.createOscillator();
+    const g = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(base * 1.48, time);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40, base * 0.68), time + 0.14);
+
+    tri.type = 'triangle';
+    tri.frequency.setValueAtTime(base * 1.55, time);
+    tri.frequency.exponentialRampToValueAtTime(Math.max(45, base * 0.72), time + 0.08);
+
+    g.gain.setValueAtTime(0.001, time);
+    g.gain.linearRampToValueAtTime(level, time + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.001, time + 0.155);
+
+    osc.connect(g);
+    tri.connect(g);
+    this.connectPanned(ctx, g, backing, pan);
+    osc.start(time);
+    tri.start(time);
+    osc.stop(time + 0.165);
+    tri.stop(time + 0.165);
+  }
+
+  /**
+   * Deep detuned dual-saw + sine UK Reese sub-bass swell (Fred again.. / UK Dub).
+   */
+  playReeseSubBass(time: number, midiNote: number, durSec: number, cutoffHz = 900): void {
+    const club = this.getClubDest();
+    if (!club) return;
+    const { ctx, backing } = club;
+    const safeDur = Math.max(0.14, Math.min(1.6, durSec));
+    const freq = Math.max(28, midiToFreq(midiNote));
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.setValueAtTime(3.0, time);
+    lp.frequency.setValueAtTime(Math.max(160, cutoffHz * 0.45), time);
+    lp.frequency.linearRampToValueAtTime(Math.max(220, Math.min(2600, cutoffHz)), time + safeDur * 0.35);
+    lp.frequency.exponentialRampToValueAtTime(Math.max(120, cutoffHz * 0.32), time + safeDur);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, time);
+    g.gain.linearRampToValueAtTime(0.24, time + 0.018);
+    g.gain.exponentialRampToValueAtTime(0.16, time + safeDur * 0.72);
+    g.gain.exponentialRampToValueAtTime(0.001, time + safeDur);
+
+    lp.connect(g);
+    g.connect(backing);
+
+    for (const det of [-14, 14]) {
+      const saw = ctx.createOscillator();
+      saw.type = 'sawtooth';
+      saw.frequency.setValueAtTime(freq, time);
+      saw.detune.setValueAtTime(det, time);
+      saw.connect(lp);
+      saw.start(time);
+      saw.stop(time + safeDur + 0.02);
+    }
+
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(freq, time);
+    sg.gain.setValueAtTime(0.001, time);
+    sg.gain.linearRampToValueAtTime(0.28, time + 0.012);
+    sg.gain.exponentialRampToValueAtTime(0.001, time + safeDur);
+    sub.connect(sg);
+    sg.connect(backing);
+    sub.start(time);
+    sub.stop(time + safeDur + 0.02);
+  }
+
+  /**
+   * Warm sidechained Boris Brejcha / melodic techno minor-9th pad swell for Drops.
+   */
+  playMinimalPadSwell(time: number, rootMidi: number, durSec: number, level = 0.075): void {
+    const club = this.getClubDest();
+    if (!club) return;
+    const { ctx, backing, fx } = club;
+    const safeDur = Math.max(0.4, Math.min(3.2, durSec));
+    let baseMidi = rootMidi;
+    while (baseMidi < 48) baseMidi += 12;
+    while (baseMidi > 64) baseMidi -= 12;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.setValueAtTime(1.6, time);
+    filter.frequency.setValueAtTime(420, time);
+    filter.frequency.linearRampToValueAtTime(2200, time + safeDur * 0.6);
+    filter.frequency.exponentialRampToValueAtTime(520, time + safeDur);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.001, time);
+    env.gain.linearRampToValueAtTime(level, time + safeDur * 0.25);
+    env.gain.exponentialRampToValueAtTime(0.001, time + safeDur);
+
+    filter.connect(env);
+    env.connect(backing);
+    const sendG = ctx.createGain();
+    sendG.gain.setValueAtTime(0.42, time);
+    env.connect(sendG);
+    sendG.connect(fx);
+
+    for (const iv of [0, 3, 7, 14]) {
+      const osc = ctx.createOscillator();
+      osc.type = iv === 0 ? 'triangle' : 'sawtooth';
+      osc.frequency.setValueAtTime(midiToFreq(baseMidi + iv), time);
+      osc.detune.setValueAtTime((iv - 5) * 2.5, time);
+      osc.connect(filter);
+      osc.start(time);
+      osc.stop(time + safeDur + 0.03);
+    }
+  }
+
+  /**
    * Club-grade artist drop strike: Mau P stabs, Boris minimal plucks, Fred again.. formant chords,
    * routed through kick-pumped sidechain + warehouse reverb & stereo ping-pong delay.
    */

@@ -77,6 +77,7 @@ async function runTests() {
       findValidMoves,
       generateBalancedBoard,
       getPixelWaveTheme,
+      getWaveDifficultySpec,
       isRectDeadlocked
     } = await load('src/games/pixel-beat-10/board.ts');
 
@@ -124,21 +125,28 @@ async function runTests() {
     assert.strictEqual(decodeChallengePayload(tampered), null);
     assert.strictEqual(decodeChallengePayload('?c=invalid.token.1234'), null);
 
-    // 3. Pulse Hero 25-stage Syncopation, 6 Unique Builds, Pre-Drop Vacuum & 1:1 Melody Lock
+    // 3. Pulse Hero 25-stage Dynamic DJ Grooves, Escalating Difficulty, 8 Transitions & 1:1 Melody Lock
     const seenMelodies = new Set();
     const seenGenres = new Set();
     const seenBgs = new Set();
-    const uniqueBuildSigs = new Set();
+    const seenGrooves = new Set();
+    const uniqueTransitionSigs = new Set();
+    const stageHitCounts = [];
     let stage0HasSyncopation = false;
+    let prevBpm = 0;
 
     for (let s = 0; s <= 24; s++) {
       const spec = getStageSpec(s);
-      assert(spec.bpm >= 126 && spec.bpm <= 196, `Unexpected BPM ${spec.bpm} at stage ${s}`);
+      assert(spec.bpm >= 124 && spec.bpm <= 192, `Unexpected BPM ${spec.bpm} at stage ${s}`);
+      assert(spec.bpm >= prevBpm, `BPM must never drop backwards at stage ${s}`);
+      prevBpm = spec.bpm;
       assert.strictEqual(spec.bassNotes.length, 16);
+      assert.strictEqual(spec.bassMask16.length, 16);
       assert.strictEqual(spec.jamMelody.length, 16);
       assert.strictEqual(spec.arpNotes.length, 16);
       assert.strictEqual(spec.chordRoots.length, 4);
-      assert.strictEqual(spec.leadNotes64.length, 64, `Stage ${s} must define 64-step lead hook`);
+      assert.strictEqual(spec.leadNotes64.length, 64, `Stage ${s} must define 64-step lead slice`);
+      assert.strictEqual(spec.leadNotes128.length, 128, `Stage ${s} must define 128-step arrangement`);
       assert(
         [
           'samurai_tech',
@@ -150,6 +158,9 @@ async function runTests() {
         ].includes(spec.leadVoice),
         `Invalid leadVoice ${spec.leadVoice} at stage ${s}`
       );
+      if (s <= 7) {
+        seenGrooves.add(spec.drumGroove);
+      }
       if (s >= 4 && s <= 18) {
         seenMelodies.add(spec.jamMelody.join(','));
         seenGenres.add(spec.subgenreLabel);
@@ -158,8 +169,9 @@ async function runTests() {
 
       let stageHits = 0;
       const bar0Sig = [];
+      const bar1Sig = [];
       const bar2Sig = [];
-      const buildSig = [];
+      const transSig = [];
       for (let b = 0; b < BEATS_PER_STAGE; b++) {
         const evs = getEnemyEventsForBeat(s, b);
         if (b === 31) {
@@ -171,7 +183,7 @@ async function runTests() {
           );
         }
         if (b === 0 && s >= 1) {
-          assert(evs.length === 1 && evs[0].kind === 'drop', `Stage ${s} beat 0 must spawn Beat-1 Club Drop`);
+          assert(evs.length >= 1 && evs[0].kind === 'drop', `Stage ${s} beat 0 must spawn Beat-1 Club Drop`);
         }
         if (s === 0 && evs.some((e) => e.offsetInBeat === 0.25 || e.offsetInBeat === 0.5 || e.offsetInBeat === 0.75)) {
           stage0HasSyncopation = true;
@@ -189,26 +201,37 @@ async function runTests() {
         }
         const sig = evs.map((e) => `${e.offsetInBeat}:${e.kind}:${e.lane}`).join('|');
         if (b < 8) bar0Sig.push(sig);
-        if (b >= 16 && b < 24) bar2Sig.push(sig);
-        if (b >= 24 && b <= 30) buildSig.push(sig);
+        else if (b < 16) bar1Sig.push(sig);
+        else if (b < 24) bar2Sig.push(sig);
+        if (b >= 28 && b <= 31) transSig.push(sig);
         stageHits += evs.length;
       }
-      if (s <= 5) {
-        uniqueBuildSigs.add(buildSig.join(';'));
+      if (s <= 7) {
+        uniqueTransitionSigs.add(transSig.join(';'));
       }
-      assert(stageHits >= 12, `Stage ${s} has too few hits: ${stageHits}`);
-      assert.notStrictEqual(
-        bar0Sig.join(';'),
-        bar2Sig.join(';'),
-        `Stage ${s} Bar 0 and Bar 2 must evolve rather than cloning a static loop`
-      );
+      stageHitCounts.push(stageHits);
+      assert(stageHits >= 20, `Stage ${s} has too few hits: ${stageHits}`);
+      assert.notStrictEqual(bar0Sig.join(';'), bar1Sig.join(';'), `Stage ${s} Bar 0 and Bar 1 must differ`);
+      assert.notStrictEqual(bar0Sig.join(';'), bar2Sig.join(';'), `Stage ${s} Bar 0 and Drop must differ`);
+      assert.notStrictEqual(bar1Sig.join(';'), bar2Sig.join(';'), `Stage ${s} Bar 1 and Drop must differ`);
     }
     assert.strictEqual(stage0HasSyncopation, true, 'Stage 0 must include syncopated subdivisions');
-    assert.strictEqual(
-      uniqueBuildSigs.size,
-      6,
-      `Expected 6 unique Pre-Drop Build patterns across stages 0..5, got ${uniqueBuildSigs.size}`
+    assert(
+      stageHitCounts[0] < stageHitCounts[3] &&
+        stageHitCounts[3] < stageHitCounts[6] &&
+        stageHitCounts[6] < stageHitCounts[10],
+      `Hit density must escalate across tiers: got S0=${stageHitCounts[0]}, S3=${stageHitCounts[3]}, S6=${stageHitCounts[6]}, S10=${stageHitCounts[10]}`
     );
+    assert(
+      getStageSpec(10).leadBeats < getStageSpec(0).leadBeats,
+      'Note scroll leadBeats must tighten from Stage 0 to Stage 10'
+    );
+    assert.strictEqual(
+      uniqueTransitionSigs.size,
+      8,
+      `Expected 8 unique Pre-Drop Transitions across stages 0..7, got ${uniqueTransitionSigs.size}`
+    );
+    assert(seenGrooves.size >= 5, `Stages 0..7 must span 5 distinct drum grooves (got ${seenGrooves.size})`);
     assert(getStageSpec(17).bpm > getStageSpec(5).bpm, 'BPM must keep escalating past Stage 5 through 18');
     assert(seenMelodies.size >= 10, `Stages 4..18 must feature diverse melodies (got ${seenMelodies.size})`);
     assert(seenGenres.size >= 5, `Stages 4..18 must span multiple subgenres (got ${seenGenres.size})`);
@@ -216,16 +239,32 @@ async function runTests() {
     assert.strictEqual(computePulseHeroRank(165000, 12, 95), 'S+ DROP GOD');
     assert.strictEqual(computePulseHeroRank(15000, 2, 10), 'B');
 
-    // 4. Pixel Beat 10: 50 balanced boards + rect/tap solver + bomb 3x3 blast + deadlock check
+    // 4. Pixel Beat 10: Wave monotonic BPM + escalating board difficulty + solver + bomb blast
+    for (let w = 0; w < 12; w++) {
+      assert(
+        getPixelWaveTheme(w + 1).bpm > getPixelWaveTheme(w).bpm,
+        `Pixel Beat 10 BPM must strictly increase on wave ${w + 1} (never slow down)`
+      );
+    }
+    assert(
+      getWaveDifficultySpec(4).clearRemainingThreshold <
+        getWaveDifficultySpec(0).clearRemainingThreshold,
+      'Higher waves must require clearing deeper into the board'
+    );
+    assert.strictEqual(getWaveDifficultySpec(0).seededPairs, 4);
+    assert.strictEqual(getWaveDifficultySpec(4).seededPairs, 0);
+
     const rng = makeSeededRng(20261221);
     for (let w = 0; w < 50; w++) {
-      const grid = generateBalancedBoard(rng);
+      const waveIdx = w % 9;
+      const diff = getWaveDifficultySpec(waveIdx);
+      const grid = generateBalancedBoard(rng, waveIdx);
       assert.strictEqual(grid.length, BOARD_ROWS);
       assert.strictEqual(grid[0].length, BOARD_COLS);
       const moves = findValidMoves(grid);
       assert(
-        moves.rectMoves.length >= 8,
-        `Board ${w} expected >= 8 rect moves, got ${moves.rectMoves.length}`
+        moves.rectMoves.length >= diff.minInitialRectMoves,
+        `Board ${w} (wave ${waveIdx}) expected >= ${diff.minInitialRectMoves} rect moves, got ${moves.rectMoves.length}`
       );
       const sampleRect = moves.rectMoves[0];
       const check = evaluateRectSelection(grid, sampleRect.r1, sampleRect.c1, sampleRect.r2, sampleRect.c2);

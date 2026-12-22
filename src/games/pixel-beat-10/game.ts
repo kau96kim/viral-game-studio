@@ -15,6 +15,7 @@ import {
   findValidMoves,
   generateBalancedBoard,
   getPixelWaveTheme,
+  getWaveDifficultySpec,
   type CellCoord,
   type PixelGrid
 } from './board';
@@ -43,7 +44,6 @@ type GamePhase = 'title' | 'playing' | 'revive_offer' | 'result';
 const GAME_ID = 'pixel-beat-10';
 const START_TIME_SEC = 60.0;
 const MAX_TIME_SEC = 75.0;
-const ON_BEAT_WINDOW_MS = 140;
 
 const DIGIT_COLORS: Record<number, { fill: string; border: string; text: string }> = {
   1: { fill: '#ff5d8f', border: '#ffacc5', text: '#ffffff' },
@@ -57,15 +57,43 @@ const DIGIT_COLORS: Record<number, { fill: string; border: string; text: string 
   9: { fill: '#fb7185', border: '#fecdd3', text: '#2b0610' }
 };
 
-const CHIP_LEAD = [
-  72, 76, 79, 76, 84, 79, 76, 72,
-  74, 77, 81, 77, 83, 79, 74, 71,
-  72, 76, 79, 81, 79, 76, 72, 69,
-  74, 77, 79, 83, 84, 83, 79, 76
-];
-const CHIP_BASS = [
-  48, 48, 60, 48, 43, 43, 55, 43,
-  45, 45, 57, 45, 41, 41, 53, 41
+const CHIP_PATTERNS: Array<{ lead: number[]; bass: number[] }> = [
+  {
+    lead: [
+      72, 76, 79, 76, 84, 79, 76, 72,
+      74, 77, 81, 77, 83, 79, 74, 71,
+      72, 76, 79, 81, 79, 76, 72, 69,
+      74, 77, 79, 83, 84, 83, 79, 76
+    ],
+    bass: [48, 48, 60, 48, 43, 43, 55, 43, 45, 45, 57, 45, 41, 41, 53, 41]
+  },
+  {
+    lead: [
+      74, 77, 81, 86, 81, 77, 74, 72,
+      70, 74, 77, 82, 77, 74, 70, 69,
+      72, 76, 79, 84, 79, 76, 72, 70,
+      69, 73, 76, 81, 84, 81, 79, 76
+    ],
+    bass: [50, 50, 62, 50, 46, 46, 58, 46, 48, 48, 60, 48, 45, 45, 57, 45]
+  },
+  {
+    lead: [
+      76, 79, 83, 88, 83, 79, 76, 74,
+      72, 76, 79, 84, 79, 76, 72, 71,
+      74, 78, 81, 86, 81, 78, 74, 72,
+      71, 74, 79, 83, 86, 83, 81, 79
+    ],
+    bass: [52, 52, 64, 52, 48, 48, 60, 48, 50, 50, 62, 50, 47, 47, 59, 47]
+  },
+  {
+    lead: [
+      75, 79, 82, 87, 82, 79, 75, 74,
+      72, 75, 79, 84, 79, 75, 72, 70,
+      73, 77, 80, 85, 80, 77, 73, 72,
+      70, 74, 77, 82, 86, 82, 79, 77
+    ],
+    bass: [51, 51, 63, 51, 48, 48, 60, 48, 49, 49, 61, 49, 46, 46, 58, 46]
+  }
 ];
 
 const audio = new StudioAudioEngine(getStudioPrefs().muted);
@@ -142,12 +170,13 @@ let cellSize = 46;
 let offsetX = 0;
 let offsetY = 0;
 
-// Pointer drag vs tap state
+// Pointer contiguous rectangle drag state (single-pointer locked)
+let activePointerId: number | null = null;
 let isPointerDown = false;
 let dragStartCell: CellCoord | null = null;
 let dragCurrentCell: CellCoord | null = null;
 let didDragAcrossCells = false;
-let tapChain: CellCoord[] = [];
+let dragGuideTimer = 0;
 let hintCells: CellCoord[] = [];
 let hintRect: { r1: number; c1: number; r2: number; c2: number } | null = null;
 let hintTimer = 0;
@@ -233,18 +262,33 @@ function updateLanguageTexts(): void {
 }
 
 function updateTapTrayUi(): void {
-  if (tapChain.length === 0) {
-    tapTrayEl.innerHTML = `<span style="opacity:0.62">${t(
-      '드래그로 네모를 묶거나, 숫자를 차례대로 탭해서 합을 10으로 만드세요!',
-      'Drag a box or tap digits to make SUM = 10!'
-    )}</span>`;
-    return;
+  clearTrayBtn.hidden = true;
+  if (isPointerDown && dragStartCell && dragCurrentCell) {
+    const evalRes = evaluateRectSelection(
+      grid,
+      dragStartCell.row,
+      dragStartCell.col,
+      dragCurrentCell.row,
+      dragCurrentCell.col
+    );
+    if (evalRes.cells.length > 0) {
+      const vals = evalRes.cells.map((c) => grid[c.row][c.col].value);
+      const eqColor = evalRes.valid ? '#4ade80' : evalRes.sum > 10 ? '#fb7185' : '#fde047';
+      tapTrayEl.innerHTML =
+        vals
+          .slice(0, 8)
+          .map((v) => `<span class="tray-chip">${v}</span>`)
+          .join('<span class="tray-plus">+</span>') +
+        (vals.length > 8 ? '<span class="tray-plus">…</span>' : '') +
+        `<span class="tray-eq" style="color:${eqColor}"> = ${evalRes.sum}${evalRes.valid ? ' · 10!' : ''}</span>`;
+      return;
+    }
   }
-  const vals = tapChain.map((c) => grid[c.row][c.col].value);
-  const sum = vals.reduce((acc, v) => acc + v, 0);
-  tapTrayEl.innerHTML =
-    vals.map((v) => `<span class="tray-chip">${v}</span>`).join('<span class="tray-plus">+</span>') +
-    `<span class="tray-eq"> = ${sum}</span>`;
+  const colorStyle = dragGuideTimer > 0 ? 'color:#fde047;opacity:1' : 'opacity:0.72';
+  tapTrayEl.innerHTML = `<span style="${colorStyle}">${t(
+    '드래그로 인접한 숫자들을 네모 박스로 묶어 합을 10으로 만드세요!',
+    'Drag a rectangle box around adjacent tiles summing to 10!'
+  )}</span>`;
 }
 
 function updateHintButtonUi(): void {
@@ -321,7 +365,7 @@ async function startNewRun(): Promise<void> {
   clock.reset(theme.bpm, audio.currentTime + 0.06);
   nextChipStep = 0;
 
-  grid = generateBalancedBoard();
+  grid = generateBalancedBoard(Math.random, 0);
   score = 0;
   combo = 0;
   maxCombo = 0;
@@ -334,7 +378,12 @@ async function startNewRun(): Promise<void> {
   implodeBoxes = [];
   onBeatSurge = 0;
   timerBoostTimer = 0;
-  tapChain = [];
+  activePointerId = null;
+  isPointerDown = false;
+  dragStartCell = null;
+  dragCurrentCell = null;
+  didDragAcrossCells = false;
+  dragGuideTimer = 0;
   hintCells = [];
   hintRect = null;
   hintTimer = 0;
@@ -351,23 +400,24 @@ async function startNewRun(): Promise<void> {
 function scheduleChiptuneLoop(): void {
   if (phase !== 'playing' || !audio.isReady) return;
   const horizonSec = audio.currentTime + 0.14;
+  const pattern = CHIP_PATTERNS[waveIndex % CHIP_PATTERNS.length];
 
   while (true) {
     const stepBeat = nextChipStep * 0.5;
     const stepTime = clock.getTimeForBeat(stepBeat);
     if (stepTime > horizonSec) break;
 
-    const noteIdx = nextChipStep % CHIP_LEAD.length;
+    const noteIdx = nextChipStep % pattern.lead.length;
     const octaveLift = feverTimeLeft > 0 ? 12 : 0;
-    const leadMidi = CHIP_LEAD[noteIdx] + octaveLift;
+    const leadMidi = pattern.lead[noteIdx] + octaveLift;
     audio.playChipPulse(stepTime, leadMidi, 0.12, 0.08, 'square');
 
     if (nextChipStep % 2 === 0) {
-      const bassNote = CHIP_BASS[Math.floor(nextChipStep / 2) % CHIP_BASS.length];
+      const bassNote = pattern.bass[Math.floor(nextChipStep / 2) % pattern.bass.length];
       audio.playChipBass(stepTime, bassNote, 0.16, 0.13);
-      audio.playKick(stepTime, 0.65);
+      audio.playKick(stepTime, waveIndex >= 2 ? 0.78 : 0.65);
     } else {
-      audio.playHat(stepTime, true, 0.08);
+      audio.playHat(stepTime, true, waveIndex >= 2 ? 0.12 : 0.08);
     }
 
     nextChipStep += 1;
@@ -384,8 +434,9 @@ function cellCenterPx(cell: CellCoord): { x: number; y: number } {
 function executeValidClear(selected: CellCoord[]): void {
   if (selected.length < 2) return;
 
+  const diff = getWaveDifficultySpec(waveIndex);
   const beatDeltaMs = Math.abs(clock.getNearestBeatDeltaMs(getHeardAudioTime(), 1));
-  const onBeat = beatDeltaMs <= ON_BEAT_WINDOW_MS;
+  const onBeat = beatDeltaMs <= diff.onBeatWindowMs;
 
   // Snapshot coordinates before clearing for PopTileGhost + ImplodeBoxEffect
   const snapshotValues = selected.map((c) => ({
@@ -402,7 +453,6 @@ function executeValidClear(selected: CellCoord[]): void {
   totalPops += 1;
   if (onBeat) onBeatPops += 1;
 
-  tapChain = [];
   hintCells = [];
   hintRect = null;
   hintTimer = 0;
@@ -618,7 +668,7 @@ function executeValidClear(selected: CellCoord[]): void {
   const nextMoves = findValidMoves(grid);
   availableRectMoves = nextMoves.rectMoves.length;
 
-  if (remaining <= 8) {
+  if (remaining <= diff.clearRemainingThreshold) {
     advanceToNextWave();
   } else if (nextMoves.rectMoves.length === 0) {
     triggerNoMoreMovesNotice();
@@ -631,22 +681,23 @@ function executeValidClear(selected: CellCoord[]): void {
 function triggerNoMoreMovesNotice(): void {
   if (noMovesTransitionLeft > 0) return;
   noMovesTransitionLeft = 1.25;
+  activePointerId = null;
   isPointerDown = false;
   dragStartCell = null;
   dragCurrentCell = null;
   didDragAcrossCells = false;
-  tapChain = [];
   hintCells = [];
   hintRect = null;
   hintTimer = 0;
   availableRectMoves = 0;
 
+  const nextDiff = getWaveDifficultySpec(waveIndex + 1);
   audio.playNoMovesAlert();
   juice.addShake(8, 160);
   noticeTitleEl.textContent = t('🚫 더 이상 10을 만들 수 없어요!', '🚫 NO MORE 10-BOXES LEFT!');
   noticeSubEl.textContent = t(
-    '✨ 새 보드로 자동 교체합니다! (+3.0초)',
-    '✨ AUTO-REFRESHING BOARD! (+3.0s)'
+    `✨ 새 보드로 자동 교체합니다! (+${nextDiff.refillBonusSec.toFixed(1)}초)`,
+    `✨ AUTO-REFRESHING BOARD! (+${nextDiff.refillBonusSec.toFixed(1)}s)`
   );
   boardNoticeEl.hidden = false;
   updateTapTrayUi();
@@ -657,10 +708,11 @@ function completeNoMovesRefill(): void {
   boardNoticeEl.hidden = true;
   waveIndex += 1;
   const nextTheme = getPixelWaveTheme(waveIndex);
-  clock.setBpm(nextTheme.bpm, audio.currentTime);
-  grid = generateBalancedBoard();
+  const nextDiff = getWaveDifficultySpec(waveIndex);
+  clock.setBpmAtBeat(nextTheme.bpm, nextChipStep * 0.5);
+  grid = generateBalancedBoard(Math.random, waveIndex);
   availableRectMoves = findValidMoves(grid).rectMoves.length;
-  timeLeft = Math.min(MAX_TIME_SEC, timeLeft + 3.0);
+  timeLeft = Math.min(MAX_TIME_SEC, timeLeft + nextDiff.refillBonusSec);
   timerBoostTimer = 0.55;
 
   audio.playLevelUpFanfare();
@@ -669,7 +721,10 @@ function completeNoMovesRefill(): void {
   juice.spawnPopup(
     boardCssW / 2,
     boardCssH * 0.46,
-    t('✨ 새 보드 리필! +3.0초', '✨ NEW BOARD! +3.0s'),
+    t(
+      `✨ 새 보드 리필! +${nextDiff.refillBonusSec.toFixed(1)}초`,
+      `✨ NEW BOARD! +${nextDiff.refillBonusSec.toFixed(1)}s`
+    ),
     nextTheme.secondary,
     1.18,
     `WAVE ${waveIndex + 1} · ${nextTheme.bpm} BPM`,
@@ -681,10 +736,11 @@ function completeNoMovesRefill(): void {
 function advanceToNextWave(): void {
   waveIndex += 1;
   const nextTheme = getPixelWaveTheme(waveIndex);
-  clock.setBpm(nextTheme.bpm, audio.currentTime);
-  grid = generateBalancedBoard();
+  const nextDiff = getWaveDifficultySpec(waveIndex);
+  clock.setBpmAtBeat(nextTheme.bpm, nextChipStep * 0.5);
+  grid = generateBalancedBoard(Math.random, waveIndex);
   availableRectMoves = findValidMoves(grid).rectMoves.length;
-  timeLeft = Math.min(MAX_TIME_SEC, timeLeft + 5.0);
+  timeLeft = Math.min(MAX_TIME_SEC, timeLeft + nextDiff.waveClearBonusSec);
   timerBoostTimer = 0.6;
 
   audio.playLevelUpFanfare();
@@ -704,7 +760,7 @@ function advanceToNextWave(): void {
     `WAVE ${waveIndex + 1} CLEAR!`,
     nextTheme.secondary,
     1.22,
-    `+5.0s · ${nextTheme.bpm} BPM`,
+    `+${nextDiff.waveClearBonusSec.toFixed(1)}s · ${nextTheme.bpm} BPM`,
     nextTheme.accent
   );
   updateHud();
@@ -760,36 +816,13 @@ function getCellFromPointer(ev: PointerEvent): CellCoord | null {
   return { row, col };
 }
 
-function handleSingleTapCell(cell: CellCoord): void {
-  if (grid[cell.row][cell.col].value <= 0) return;
-
-  const existingIdx = tapChain.findIndex((c) => c.row === cell.row && c.col === cell.col);
-  if (existingIdx >= 0) {
-    tapChain.splice(existingIdx, 1);
-    updateTapTrayUi();
-    return;
-  }
-
-  tapChain.push(cell);
-  const sum = tapChain.reduce((acc, c) => acc + grid[c.row][c.col].value, 0);
-
-  if (sum === 10 && tapChain.length >= 2) {
-    executeValidClear([...tapChain]);
-    return;
-  }
-
-  if (sum > 10) {
-    audio.playChipError();
-    combo = 0;
-    juice.addShake(6, 120);
-    const center = cellCenterPx(cell);
-    juice.spawnPopup(center.x, center.y, `${sum} > 10!`, '#fb7185', 0.9);
-    tapChain = [];
-  } else {
-    audio.playChipPulse(audio.currentTime, 64 + tapChain.length * 4, 0.06, 0.08, 'square');
-  }
-  updateTapTrayUi();
-  updateHud();
+function getClampedCellFromPointer(ev: PointerEvent): CellCoord {
+  const rect = canvas.getBoundingClientRect();
+  const x = ev.clientX - rect.left - offsetX;
+  const y = ev.clientY - rect.top - offsetY;
+  const col = Math.max(0, Math.min(BOARD_COLS - 1, Math.floor(x / cellSize)));
+  const row = Math.max(0, Math.min(BOARD_ROWS - 1, Math.floor(y / cellSize)));
+  return { row, col };
 }
 
 function drawBoard(): void {
@@ -819,7 +852,8 @@ function drawBoard(): void {
 
   const onBeatNow =
     phase === 'playing' && audio.isReady
-      ? Math.abs(clock.getNearestBeatDeltaMs(getHeardAudioTime(), 1)) <= ON_BEAT_WINDOW_MS
+      ? Math.abs(clock.getNearestBeatDeltaMs(getHeardAudioTime(), 1)) <=
+        getWaveDifficultySpec(waveIndex).onBeatWindowMs
       : false;
   beatWindowBadgeEl.classList.toggle('on-beat', onBeatNow);
   beatWindowBadgeEl.textContent = onBeatNow
@@ -843,8 +877,9 @@ function drawBoard(): void {
   const selectedSet = new Set<string>();
   if (dragEval) {
     for (const c of dragEval.cells) selectedSet.add(`${c.row},${c.col}`);
+  } else if (isPointerDown && dragStartCell) {
+    selectedSet.add(`${dragStartCell.row},${dragStartCell.col}`);
   }
-  for (const c of tapChain) selectedSet.add(`${c.row},${c.col}`);
 
   const hintSet = new Set<string>();
   if (hintTimer > 0) {
@@ -1041,6 +1076,10 @@ function stepGame(): void {
   if (hintTimer > 0) {
     hintTimer = Math.max(0, hintTimer - simDt);
   }
+  if (dragGuideTimer > 0) {
+    dragGuideTimer = Math.max(0, dragGuideTimer - simDt);
+    if (dragGuideTimer === 0) updateTapTrayUi();
+  }
   if (onBeatSurge > 0) {
     onBeatSurge = Math.max(0, onBeatSurge - rawDt * 1.65);
   }
@@ -1086,31 +1125,39 @@ function stepGame(): void {
   requestAnimationFrame(stepGame);
 }
 
-// Pointer Input Wiring
+// Single-Pointer Locked Contiguous Rectangle Drag Input
 canvas.addEventListener('pointerdown', (ev) => {
-  if (phase !== 'playing' || noMovesTransitionLeft > 0) return;
+  if (phase !== 'playing' || noMovesTransitionLeft > 0 || activePointerId !== null) return;
   ev.preventDefault();
-  canvas.setPointerCapture(ev.pointerId);
   const cell = getCellFromPointer(ev);
   if (!cell) return;
+  activePointerId = ev.pointerId;
+  try {
+    canvas.setPointerCapture(ev.pointerId);
+  } catch {
+    // Ignore
+  }
   isPointerDown = true;
   dragStartCell = cell;
   dragCurrentCell = cell;
   didDragAcrossCells = false;
+  updateTapTrayUi();
 });
 
 canvas.addEventListener('pointermove', (ev) => {
-  if (!isPointerDown || phase !== 'playing') return;
-  const cell = getCellFromPointer(ev);
-  if (!cell || !dragStartCell) return;
+  if (!isPointerDown || phase !== 'playing' || ev.pointerId !== activePointerId) return;
+  if (!dragStartCell) return;
+  const cell = getClampedCellFromPointer(ev);
   dragCurrentCell = cell;
   if (cell.row !== dragStartCell.row || cell.col !== dragStartCell.col) {
     didDragAcrossCells = true;
   }
+  updateTapTrayUi();
 });
 
 function finishPointer(ev: PointerEvent): void {
-  if (!isPointerDown) return;
+  if (!isPointerDown || ev.pointerId !== activePointerId) return;
+  activePointerId = null;
   isPointerDown = false;
   try {
     if (canvas.hasPointerCapture(ev.pointerId)) {
@@ -1138,13 +1185,15 @@ function finishPointer(ev: PointerEvent): void {
         updateHud();
       }
     } else {
-      handleSingleTapCell(dragStartCell);
+      // Single tap without dragging: show clear drag guidance without clearing far tiles or breaking combo
+      dragGuideTimer = 1.6;
     }
   }
 
   dragStartCell = null;
   dragCurrentCell = null;
   didDragAcrossCells = false;
+  updateTapTrayUi();
 }
 
 canvas.addEventListener('pointerup', finishPointer);
@@ -1156,7 +1205,9 @@ startBtn.addEventListener('click', () => void startNewRun());
 retryBtn.addEventListener('click', () => void startNewRun());
 
 clearTrayBtn.addEventListener('click', () => {
-  tapChain = [];
+  dragStartCell = null;
+  dragCurrentCell = null;
+  didDragAcrossCells = false;
   updateTapTrayUi();
 });
 

@@ -82,7 +82,6 @@ const monetization = new MonetizationManager();
 
 // DOM Refs
 const hostEl = document.getElementById('phaser-host')!;
-const stageWrapEl = document.querySelector('.stage-wrap') as HTMLElement;
 const scoreEl = document.getElementById('hud-score')!;
 const tierBadgeEl = document.getElementById('hud-tier-badge')!;
 const nextOrbDotEl = document.getElementById('next-orb-dot')!;
@@ -140,7 +139,6 @@ let mergeCount = 0;
 let bestChain = 1;
 let overdriveCharge = 0;
 let justUnlockedTier: number | null = null;
-let beatPulseTimer = 0;
 
 function loadDiscoveredTiers(): Set<number> {
   try {
@@ -1164,8 +1162,6 @@ class MeowMergeScene extends Phaser.Scene {
     catBgm.setFeverActive(false);
     catBgm.triggerOiiaComboChop(2, 5);
     sampleBank.playSample('shockwave', { volume: 0.85, rate: 1.0 });
-    this.cameras.main.shake(200, 0.01);
-    this.cameras.main.flash(180, 255, 180, 215, false);
     updateScoreDisplay();
     updateHud(this.currentTier, this.nextTier);
   }
@@ -1227,7 +1223,6 @@ class MeowMergeScene extends Phaser.Scene {
 
         this.mergeEmitter.setParticleTint(nextSpec.colorHex);
         this.mergeEmitter.explode(10 + nextSpec.tier * 3, mx, my);
-        this.cameras.main.shake(80 + nextSpec.tier * 12, 0.003 + nextSpec.tier * 0.0007);
 
         sampleBank.playSample(nextSpec.tier >= 7 || newlyUnlocked ? 'supernova' : 'merge', {
           volume: Math.min(0.95, 0.58 + nextSpec.tier * 0.04),
@@ -1351,21 +1346,6 @@ class MeowMergeScene extends Phaser.Scene {
 }
 
 catBgm.setStateChangeListener(() => refreshBgmButton());
-
-catBgm.setBeatListener((ev) => {
-  if (!stageWrapEl) return;
-  if (ev.isKick) {
-    stageWrapEl.classList.add('beat-kick');
-    bgmBtn.classList.add('pulse');
-  }
-  stageWrapEl.classList.toggle('beat-fever', ev.isFever);
-
-  if (beatPulseTimer) window.clearTimeout(beatPulseTimer);
-  beatPulseTimer = window.setTimeout(() => {
-    stageWrapEl.classList.remove('beat-kick');
-    bgmBtn.classList.remove('pulse');
-  }, 88);
-});
 
 function unlockStudioAudioOnGesture(): void {
   void sampleBank.unlock();

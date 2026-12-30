@@ -51,7 +51,8 @@ async function runTests() {
       'src/core/beatClock.ts',
       'src/core/challenge.ts',
       'src/games/pulse-hero/patterns.ts',
-      'src/games/pixel-beat-10/board.ts'
+      'src/games/pixel-beat-10/board.ts',
+      'src/games/neon-merge/rules.ts'
     ]);
 
     const load = (rel) => import(pathToFileURL(path.join(tempDir, rel.replace(/\.ts$/, '.mjs'))).href);
@@ -63,6 +64,7 @@ async function runTests() {
     const {
       BEATS_PER_STAGE,
       computePulseHeroRank,
+      getBassMidiAtStep,
       getEnemyEventsForBeat,
       getLeadNoteAtStep,
       getStageSpec
@@ -80,6 +82,14 @@ async function runTests() {
       getWaveDifficultySpec,
       isRectDeadlocked
     } = await load('src/games/pixel-beat-10/board.ts');
+    const {
+      computeMergeOutcome,
+      computeNeonMergeRank,
+      DANGER_LIMIT_SEC,
+      ORB_TIERS,
+      pickNextSpawnTier,
+      updateDangerTimer
+    } = await load('src/games/neon-merge/rules.ts');
 
     // 1. VariableBpmClock continuity test across 4 BPM drops (124 -> 132 -> 140 -> 148 -> 156)
     const clock = new VariableBpmClock(124, 1.0);
@@ -125,12 +135,11 @@ async function runTests() {
     assert.strictEqual(decodeChallengePayload(tampered), null);
     assert.strictEqual(decodeChallengePayload('?c=invalid.token.1234'), null);
 
-    // 3. Pulse Hero 25-stage Dynamic DJ Grooves, Escalating Difficulty, 8 Transitions & 1:1 Melody Lock
+    // 3. Pulse Hero 25-stage Single-Key Diatonic Harmony, Camelot V -> i & Progressive Difficulty
     const seenMelodies = new Set();
     const seenGenres = new Set();
     const seenBgs = new Set();
     const seenGrooves = new Set();
-    const uniqueTransitionSigs = new Set();
     const stageHitCounts = [];
     let stage0HasSyncopation = false;
     let prevBpm = 0;
@@ -145,6 +154,8 @@ async function runTests() {
       assert.strictEqual(spec.jamMelody.length, 16);
       assert.strictEqual(spec.arpNotes.length, 16);
       assert.strictEqual(spec.chordRoots.length, 4);
+      assert.strictEqual(spec.chordDegrees.length, 4);
+      assert.strictEqual(spec.chordIsMajor.length, 4);
       assert.strictEqual(spec.leadNotes64.length, 64, `Stage ${s} must define 64-step lead slice`);
       assert.strictEqual(spec.leadNotes128.length, 128, `Stage ${s} must define 128-step arrangement`);
       assert(
@@ -158,6 +169,54 @@ async function runTests() {
         ].includes(spec.leadVoice),
         `Invalid leadVoice ${spec.leadVoice} at stage ${s}`
       );
+
+      // Strict 7-Note Natural Minor Diatonic Invariant
+      const scaleSet = new Set(spec.scalePitchClasses);
+      assert.strictEqual(scaleSet.size, 7, `Stage ${s} must have exact 7-note diatonic scale`);
+
+      const activeLeadCount = spec.leadNotes128.filter((val) => val > 0).length;
+      assert(
+        activeLeadCount >= 46,
+        `Stage ${s} must have continuous composed melody (>= 46 notes), got ${activeLeadCount}`
+      );
+      for (let i = 0; i < 128; i++) {
+        const midi = spec.leadNotes128[i];
+        if (midi > 0) {
+          assert(
+            scaleSet.has(midi % 12),
+            `Stage ${s} step ${i} lead pitch ${midi} (pc=${midi % 12}) left diatonic scale!`
+          );
+        }
+      }
+
+      for (let bar = 0; bar < 4; bar++) {
+        const root = spec.chordRoots[bar];
+        const intervals = spec.chordIsMajor[bar] ? [0, 4, 7, 12] : [0, 3, 7, 12];
+        for (const iv of intervals) {
+          assert(
+            scaleSet.has((root + iv) % 12),
+            `Stage ${s} bar ${bar} chord tone ${root + iv} left diatonic scale!`
+          );
+        }
+      }
+
+      for (const bm of spec.bassNotes) {
+        assert(scaleSet.has(bm % 12), `Stage ${s} bassNote ${bm} left diatonic scale!`);
+      }
+      for (const am of spec.arpNotes) {
+        assert(scaleSet.has(am % 12), `Stage ${s} arpNote ${am} left diatonic scale!`);
+      }
+
+      if (s < 24) {
+        const nextSpec = getStageSpec(s + 1);
+        const cadenceDelta = (nextSpec.scalePitchClasses[0] - spec.scalePitchClasses[0] + 12) % 12;
+        assert.strictEqual(
+          cadenceDelta,
+          5,
+          `Camelot V -> i cadence failed between stage ${s} and ${s + 1}: delta=${cadenceDelta}`
+        );
+      }
+
       if (s <= 7) {
         seenGrooves.add(spec.drumGroove);
       }
@@ -168,11 +227,31 @@ async function runTests() {
       }
 
       let stageHits = 0;
+      let buildHits = 0;
       const bar0Sig = [];
       const bar1Sig = [];
       const bar2Sig = [];
-      const transSig = [];
       for (let b = 0; b < BEATS_PER_STAGE; b++) {
+        if (b < 31) {
+          const barChord = spec.chordRoots[Math.floor(b / 8)];
+          for (let st = 0; st < 4; st++) {
+            const bassMidi = getBassMidiAtStep(spec, b, st);
+            assert(
+              bassMidi >= 28 && bassMidi <= 51,
+              `Stage ${s} b=${b} st=${st} bass ${bassMidi} out of sub-bass bounds 28..51`
+            );
+            assert(
+              scaleSet.has(bassMidi % 12),
+              `Stage ${s} b=${b} st=${st} bass ${bassMidi} left diatonic scale`
+            );
+            const rootDiff = (bassMidi - barChord + 120) % 12;
+            assert(
+              rootDiff === 0 || rootDiff === 7,
+              `Stage ${s} b=${b} st=${st} bass ${bassMidi} != root/5th of bar chord ${barChord}`
+            );
+          }
+        }
+
         const evs = getEnemyEventsForBeat(s, b);
         if (b === 31) {
           assert.strictEqual(evs.length, 0, `Stage ${s} beat 31 must be empty Pre-Drop Vacuum`);
@@ -181,6 +260,9 @@ async function runTests() {
             null,
             `Stage ${s} beat 31 lead must be silent vacuum`
           );
+        }
+        if (b >= 28 && b <= 30) {
+          buildHits += evs.length;
         }
         if (b === 0 && s >= 1) {
           assert(evs.length >= 1 && evs[0].kind === 'drop', `Stage ${s} beat 0 must spawn Beat-1 Club Drop`);
@@ -191,7 +273,6 @@ async function runTests() {
         for (const ev of evs) {
           assert(Number.isFinite(ev.jamMidi) && ev.jamMidi >= 48, `Invalid jamMidi ${ev.jamMidi}`);
           assert(Number.isFinite(ev.chordRoot) && ev.chordRoot >= 30, `Invalid chordRoot ${ev.chordRoot}`);
-          // 1:1 Chart-to-Melody Lock Invariant across all 16th subdivisions (0, 0.25, 0.5, 0.75)
           const stepIndex = Math.round(ev.offsetInBeat * 4);
           const lockedLead = getLeadNoteAtStep(spec, b, stepIndex);
           assert(
@@ -203,12 +284,9 @@ async function runTests() {
         if (b < 8) bar0Sig.push(sig);
         else if (b < 16) bar1Sig.push(sig);
         else if (b < 24) bar2Sig.push(sig);
-        if (b >= 28 && b <= 31) transSig.push(sig);
         stageHits += evs.length;
       }
-      if (s <= 7) {
-        uniqueTransitionSigs.add(transSig.join(';'));
-      }
+      assert(buildHits >= 3, `Stage ${s} Beats 28..30 build needs >= 3 targets, got ${buildHits}`);
       stageHitCounts.push(stageHits);
       assert(stageHits >= 20, `Stage ${s} has too few hits: ${stageHits}`);
       assert.notStrictEqual(bar0Sig.join(';'), bar1Sig.join(';'), `Stage ${s} Bar 0 and Bar 1 must differ`);
@@ -225,11 +303,6 @@ async function runTests() {
     assert(
       getStageSpec(10).leadBeats < getStageSpec(0).leadBeats,
       'Note scroll leadBeats must tighten from Stage 0 to Stage 10'
-    );
-    assert.strictEqual(
-      uniqueTransitionSigs.size,
-      8,
-      `Expected 8 unique Pre-Drop Transitions across stages 0..7, got ${uniqueTransitionSigs.size}`
     );
     assert(seenGrooves.size >= 5, `Stages 0..7 must span 5 distinct drum grooves (got ${seenGrooves.size})`);
     assert(getStageSpec(17).bpm > getStageSpec(5).bpm, 'BPM must keep escalating past Stage 5 through 18');
@@ -337,6 +410,38 @@ async function runTests() {
 
     assert.strictEqual(getPixelWaveTheme(2).bpm, 134);
     assert.strictEqual(computePixelBeatRank(46000, 5), '10-GOD');
+
+    // 5. NEON SLING MERGE: Orb tiers, merge chain scaling, danger grace timer & rank tests
+    assert.strictEqual(ORB_TIERS.length, 10);
+    for (let i = 1; i < ORB_TIERS.length; i++) {
+      assert(ORB_TIERS[i].radius > ORB_TIERS[i - 1].radius, 'Orb radius must increase monotonically');
+      assert(ORB_TIERS[i].mass > ORB_TIERS[i - 1].mass, 'Orb mass must increase monotonically');
+      assert(ORB_TIERS[i].points > ORB_TIERS[i - 1].points, 'Orb points must increase monotonically');
+    }
+
+    for (let s = 0; s < 40; s++) {
+      const spawned = pickNextSpawnTier(6, makeSeededRng(s + 10));
+      assert(spawned >= 1 && spawned <= 4, `Unexpected spawned orb tier ${spawned}`);
+    }
+
+    const baseMerge = computeMergeOutcome(2, 1, false);
+    const chainMerge = computeMergeOutcome(2, 3, true);
+    assert.strictEqual(baseMerge.nextTier, 3);
+    assert.strictEqual(chainMerge.nextTier, 3);
+    assert(chainMerge.points > baseMerge.points, 'Chain + Overdrive must yield higher merge score');
+    assert(chainMerge.overdriveGain <= 32, 'Overdrive charge gain must remain bounded');
+
+    const d1 = updateDangerTimer(0, 1.4, true);
+    assert.strictEqual(d1.triggered, false);
+    const d2 = updateDangerTimer(d1.timerSec, 1.3, true);
+    assert.strictEqual(d2.triggered, true);
+    assert(d2.timerSec <= DANGER_LIMIT_SEC + 1e-6);
+    const dRecover = updateDangerTimer(d1.timerSec, 1.0, false);
+    assert.strictEqual(dRecover.timerSec, 0);
+
+    assert.strictEqual(computeNeonMergeRank(48000, 10, 6), 'S+ SUPERNOVA');
+    assert.strictEqual(computeNeonMergeRank(9500, 6, 3), 'A');
+    assert.strictEqual(computeNeonMergeRank(500, 2, 1), 'C');
 
     console.log('ALL STUDIO VERIFICATION CHECKS PASSED');
   } finally {

@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="NEON MERGE" />
+    <meta name="theme-color" content="#04050d" />
+    <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="../icons/icon-192.png" />
+    <title>NEON SLING MERGE · Phaser Touch Physics</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #04050d;
+        --cyan: #00f0ff;
+        --pink: #ff2a5f;
+        --gold: #fde047;
+        --ink: #f8fafc;
+        --muted: #94a3b8;
+      }
+      * {
+        box-sizing: border-box;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        height: 100dvh;
+        overflow: hidden;
+        overscroll-behavior: none;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: 'Inter', 'Pretendard', system-ui, -apple-system, sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      .shell {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        padding: max(8px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom));
+        gap: 6px;
+      }
+      .top-bar {
+        width: min(100%, 460px);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        z-index: 6;
+      }
+      .btn-row-mini {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .btn-mini {
+        background: rgba(12, 16, 36, 0.88);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        color: var(--ink);
+        border-radius: 8px;
+        padding: 5px 10px;
+        font-size: 11px;
+        font-weight: 800;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      .hud-strip {
+        width: min(100%, 460px);
+        display: grid;
+        grid-template-columns: 1fr auto auto;
+        align-items: center;
+        gap: 10px;
+        background: rgba(9, 12, 28, 0.84);
+        border: 1px solid rgba(0, 240, 255, 0.28);
+        border-radius: 12px;
+        padding: 7px 12px;
+        z-index: 6;
+      }
+      .hud-kicker {
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.1em;
+        color: var(--muted);
+      }
+      #hud-score {
+        font-size: 24px;
+        font-weight: 900;
+        line-height: 1.05;
+      }
+      #hud-tier-badge {
+        background: rgba(253, 224, 71, 0.12);
+        border: 1px solid rgba(253, 224, 71, 0.45);
+        border-radius: 8px;
+        padding: 4px 10px;
+        font-size: 11px;
+        font-weight: 900;
+        color: var(--gold);
+        text-align: center;
+      }
+      .next-box {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      #next-orb-dot {
+        width: 24px;
+        height: 24px;
+        border-radius: 999px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 900;
+        color: #04050d;
+        box-shadow: 0 0 12px rgba(0, 240, 255, 0.6);
+      }
+      #rival-box {
+        width: min(100%, 460px);
+        font-size: 11px;
+        font-weight: 800;
+        color: var(--gold);
+      }
+      .rival-track {
+        width: 100%;
+        height: 4px;
+        background: rgba(255, 255, 255, 0.12);
+        border-radius: 99px;
+        overflow: hidden;
+        margin-top: 2px;
+      }
+      #rival-fill {
+        width: 0%;
+        height: 100%;
+        background: var(--gold);
+      }
+      .stage-wrap {
+        position: relative;
+        flex: 1;
+        width: min(100%, 460px);
+        min-height: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 16px;
+        border: 1px solid rgba(0, 240, 255, 0.28);
+        background: #04050d;
+        overflow: hidden;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.7);
+      }
+      #phaser-host {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        touch-action: none;
+      }
+      #phaser-host canvas {
+        width: auto !important;
+        height: 100% !important;
+        max-width: 100% !important;
+        max-height: 100% !important;
+        aspect-ratio: 420 / 680;
+        display: block;
+        margin: 0 !important;
+        touch-action: none !important;
+      }
+      #chain-banner {
+        position: absolute;
+        top: 14px;
+        left: 50%;
+        transform: translateX(-50%) scale(0.8);
+        opacity: 0;
+        pointer-events: none;
+        background: rgba(4, 5, 13, 0.9);
+        border: 1px solid var(--gold);
+        border-radius: 999px;
+        padding: 5px 14px;
+        font-size: 13px;
+        font-weight: 900;
+        color: var(--gold);
+        text-shadow: 0 0 10px rgba(253, 224, 71, 0.7);
+        white-space: nowrap;
+        z-index: 8;
+      }
+      .dock-bar {
+        width: min(100%, 460px);
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: center;
+        gap: 10px;
+        background: rgba(9, 12, 28, 0.86);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 12px;
+        padding: 7px 10px;
+        z-index: 6;
+      }
+      .od-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .od-top {
+        display: flex;
+        justify-content: space-between;
+        font-size: 10px;
+        font-weight: 800;
+        color: var(--muted);
+      }
+      .od-track {
+        width: 100%;
+        height: 8px;
+        background: rgba(255, 255, 255, 0.12);
+        border-radius: 99px;
+        overflow: hidden;
+      }
+      #od-fill {
+        width: 0%;
+        height: 100%;
+        background: linear-gradient(90deg, var(--cyan), var(--pink), var(--gold));
+        transition: width 0.12s ease;
+      }
+      #btn-shockwave {
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--muted);
+        border-radius: 10px;
+        padding: 9px 14px;
+        font-size: 12px;
+        font-weight: 900;
+        cursor: pointer;
+        transition: transform 0.12s ease, box-shadow 0.12s ease;
+      }
+      #btn-shockwave.ready {
+        background: linear-gradient(90deg, #00f0ff, #ff2a5f);
+        color: #04050d;
+        border-color: #fde047;
+        box-shadow: 0 0 18px rgba(0, 240, 255, 0.65);
+      }
+      .overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        background: rgba(4, 5, 13, 0.88);
+        backdrop-filter: blur(8px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 18px;
+      }
+      .overlay[hidden] {
+        display: none;
+      }
+      .card {
+        width: min(100%, 420px);
+        background: #0c1024;
+        border: 2px solid var(--cyan);
+        border-radius: 18px;
+        padding: 24px 20px;
+        text-align: center;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.82);
+      }
+      .tag {
+        display: inline-block;
+        padding: 4px 12px;
+        border-radius: 999px;
+        background: rgba(0, 240, 255, 0.14);
+        color: var(--cyan);
+        font-size: 11px;
+        font-weight: 900;
+        letter-spacing: 0.08em;
+        margin-bottom: 8px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 30px;
+        font-weight: 900;
+        color: #fff;
+      }
+      .desc {
+        margin: 0 0 14px;
+        font-size: 13px;
+        line-height: 1.55;
+        color: #cbd5e1;
+      }
+      .rival-banner {
+        background: rgba(253, 224, 71, 0.12);
+        border: 1px solid rgba(253, 224, 71, 0.55);
+        color: var(--gold);
+        border-radius: 10px;
+        padding: 8px 10px;
+        font-size: 12px;
+        font-weight: 800;
+        margin-bottom: 12px;
+      }
+      .btn-primary {
+        width: 100%;
+        border: none;
+        border-radius: 12px;
+        padding: 14px 16px;
+        font-size: 15px;
+        font-weight: 900;
+        cursor: pointer;
+        color: #04050d;
+        background: linear-gradient(90deg, #00f0ff, #fde047);
+      }
+      .btn-secondary {
+        width: 100%;
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        background: rgba(255, 255, 255, 0.07);
+        color: #fff;
+        border-radius: 10px;
+        padding: 11px 12px;
+        font-size: 13px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+      .btn-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 12px;
+      }
+      .btn-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .stats-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin: 12px 0;
+      }
+      .stat-pill {
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 10px;
+        padding: 9px;
+      }
+      .stat-pill span {
+        display: block;
+        font-size: 10px;
+        color: var(--muted);
+        font-weight: 700;
+      }
+      .stat-pill strong {
+        font-size: 17px;
+      }
+      .rank-hero {
+        display: inline-block;
+        padding: 5px 16px;
+        border-radius: 8px;
+        background: linear-gradient(90deg, var(--cyan), var(--pink));
+        color: #04050d;
+        font-size: 20px;
+        font-weight: 900;
+      }
+      .new-best {
+        color: var(--gold);
+        font-size: 12px;
+        font-weight: 900;
+        margin-bottom: 6px;
+      }
+      #toast {
+        position: fixed;
+        bottom: 24px;
+        left: 50%;
+        transform: translate(-50%, 16px);
+        opacity: 0;
+        background: #0f172a;
+        border: 1px solid var(--cyan);
+        color: #fff;
+        padding: 9px 16px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 800;
+        z-index: 99;
+        pointer-events: none;
+        transition: all 0.2s ease;
+      }
+      #toast.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="shell">
+      <div class="top-bar">
+        <div class="btn-row-mini">
+          <a href="../" class="btn-mini" data-ko="← 아케이드" data-en="← HUB">← 아케이드</a>
+          <button id="btn-mute" class="btn-mini" type="button">🔊</button>
+          <button id="btn-lang" class="btn-mini" type="button">EN</button>
+        </div>
+        <button id="btn-restart-top" class="btn-mini" type="button" data-ko="새 게임" data-en="RESTART">새 게임</button>
+      </div>
+
+      <div class="hud-strip">
+        <div>
+          <div class="hud-kicker">SCORE</div>
+          <div id="hud-score">0</div>
+        </div>
+        <div id="hud-tier-badge">PEAK: LV.1 SPARK</div>
+        <div class="next-box">
+          <div style="text-align: right">
+            <div class="hud-kicker">NEXT</div>
+            <div id="next-orb-label" style="font-size: 11px; font-weight: 800">SPARK</div>
+          </div>
+          <span id="next-orb-dot">1</span>
+        </div>
+      </div>
+
+      <div id="rival-box" hidden>
+        <span id="rival-label"></span>
+        <div class="rival-track"><div id="rival-fill"></div></div>
+      </div>
+
+      <div class="stage-wrap">
+        <div id="phaser-host"></div>
+        <div id="chain-banner">CHAIN x2!</div>
+      </div>
+
+      <div class="dock-bar">
+        <div class="od-wrap">
+          <div class="od-top">
+            <span data-ko="오버드라이브 게이지" data-en="OVERDRIVE CHARGE">오버드라이브 게이지</span>
+            <span id="od-pct">0%</span>
+          </div>
+          <div class="od-track"><div id="od-fill"></div></div>
+        </div>
+        <button
+          id="btn-shockwave"
+          type="button"
+          disabled
+          data-ko="⚡ 충격파 발사"
+          data-en="⚡ SHOCKWAVE"
+        ></button>
+      </div>
+    </main>
+
+    <!-- Title Overlay -->
+    <section id="title-overlay" class="overlay">
+      <div class="card">
+        <div class="tag">PHASER 3 · MATTER PHYSICS</div>
+        <h1>NEON SLING MERGE</h1>
+        <p
+          class="desc"
+          data-ko="손가락으로 당겨 원하는 각도에 네온 코어를 쏘아 같은 숫자끼리 연쇄 합체하세요! 벽 튕기기 저격 + 100% 충격파 스킬로 LV.10 SUPERNOVA를 완성하세요."
+          data-en="Drag with one finger to aim and slingshot Neon Cores into matching numbers! Bank off walls and unleash Pulse Shockwaves to build LV.10 SUPERNOVA."
+        ></p>
+        <div id="title-rival" class="rival-banner" hidden></div>
+        <div id="title-best" style="font-size: 12px; font-weight: 800; color: #cbd5e1; margin-bottom: 14px"></div>
+        <button id="btn-start" class="btn-primary" type="button" data-ko="🔮 지금 플레이 (드래그 발사)" data-en="🔮 START LAUNCHING"></button>
+        <div id="title-ad-slot"></div>
+      </div>
+    </section>
+
+    <!-- Rewarded Revive Overlay -->
+    <section id="revive-overlay" class="overlay" hidden>
+      <div class="card">
+        <div class="tag">CONTAINMENT BREACH</div>
+        <h2 style="margin: 0 0 8px" data-ko="위험선 돌파 직전!" data-en="CHAMBER OVERFLOW!"></h2>
+        <p
+          class="desc"
+          data-ko="한 판에 한 번, 부스트 충격파로 상단 소형 코어들을 즉시 제거하고 최고 기록 도전을 이어갈 수 있습니다."
+          data-en="Once per run, trigger an emergency boost blast to vaporize top clutter orbs and continue your score streak."
+        ></p>
+        <div class="btn-stack">
+          <button id="btn-revive" class="btn-primary" type="button" data-ko="⚡ 부스트 충격파로 부활" data-en="⚡ WATCH AD · EMERGENCY BLAST"></button>
+          <button id="btn-skip-revive" class="btn-secondary" type="button" data-ko="결과 확인하기" data-en="VIEW FINAL SCORE"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Result Overlay -->
+    <section id="result-overlay" class="overlay" hidden>
+      <div class="card">
+        <div class="tag">REACTOR COMPLETE</div>
+        <div id="res-new-best" class="new-best" hidden data-ko="🎉 NEW HIGH SCORE!" data-en="🎉 NEW HIGH SCORE!"></div>
+        <div id="res-rank" class="rank-hero">A</div>
+        <div id="res-score" style="font-size: 38px; font-weight: 900; margin-top: 6px">0</div>
+        <div id="res-stats" class="stats-grid"></div>
+        <div class="btn-stack">
+          <div class="btn-row">
+            <button id="btn-share-card" class="btn-secondary" type="button" data-ko="📸 기록 카드 공유" data-en="📸 SHARE CARD"></button>
+            <button id="btn-copy-link" class="btn-secondary" type="button" data-ko="🔗 도전장 링크" data-en="🔗 CHALLENGE URL"></button>
+          </div>
+          <button id="btn-retry" class="btn-primary" type="button" data-ko="🔥 한 판 더!" data-en="🔥 PLAY AGAIN!"></button>
+        </div>
+        <div id="result-ad-slot"></div>
+      </div>
+    </section>
+
+    <div id="toast"></div>
+
+    <script type="module" src="../src/games/neon-merge/game.ts"></script>
+  </body>
+</html>

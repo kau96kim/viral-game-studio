@@ -2,12 +2,14 @@ import { StudioAudioEngine, VariableBpmClock } from '../../core/audio';
 import { buildChallengeUrl, decodeChallengePayload, type ChallengePayload } from '../../core/challenge';
 import { getLang, onLangChange, t, toggleLang } from '../../core/i18n';
 import { ScreenJuice } from '../../core/juice';
+import { initMobileGameViewport } from '../../core/mobileApp';
 import { MonetizationManager } from '../../core/monetization';
 import { copyChallengeLink, shareOrDownloadCard } from '../../core/share';
 import { getGameStats, getStudioPrefs, recordGameResult, updateStudioPrefs } from '../../core/storage';
 import {
   BEATS_PER_STAGE,
   computePulseHeroRank,
+  getBassMidiAtStep,
   getEnemyEventsForBeat,
   getLeadNoteAtStep,
   getStageSpec,
@@ -309,7 +311,7 @@ async function startNewRun(): Promise<void> {
   prevWholeBeatForVisuals = -1;
   enemies = [];
   enemyIdCounter = 1;
-  prevBassMidi = stage0.bassNotes[0];
+  prevBassMidi = getBassMidiAtStep(stage0, 0, 0);
 
   score = 0;
   combo = 0;
@@ -399,7 +401,9 @@ function scheduleAudioAndEnemies(): void {
     const stage = getStageSpec(stageIdx);
     const localBeat = musicBeat % BEATS_PER_STAGE;
     const pb = localBeat % 8;
-    const barChordRoot = stage.chordRoots[Math.floor(localBeat / 8) % 4];
+    const barIdx = Math.floor(localBeat / 8) % 4;
+    const barChordRoot = stage.chordRoots[barIdx];
+    const barIsMajor = stage.chordIsMajor[barIdx];
 
     // Stage transition & BPM shift at exact beat boundary (musicBeat 32, 64, 96...)
     if (stepInBeat === 0 && musicBeat > 0 && localBeat === 0 && musicBeat !== lastScheduledMusicDrop) {
@@ -417,7 +421,7 @@ function scheduleAudioAndEnemies(): void {
 
     // BEAT 31: Always Pre-Drop Vacuum
     if (localBeat === 31) {
-      if (stepInBeat === 0 && stage.transitionId !== 4) {
+      if (stepInBeat === 0) {
         audio.playPreDropVacuumCue(stepAudioSec, beatDurSec);
       }
       nextStep16th += 1;
@@ -431,23 +435,15 @@ function scheduleAudioAndEnemies(): void {
     const grooveAudioSec = stepAudioSec + swingSec;
 
     const leadNote = getLeadNoteAtStep(stage, localBeat, stepInBeat);
-    const bassMidi = stage.bassNotes[nextStep16th % stage.bassNotes.length];
+    const bassMidi = getBassMidiAtStep(stage, localBeat, stepInBeat);
     const cutoff = (stage.cutoffBase + (isFever || isDropSection ? 420 : 0)) * (0.72 + dropEnergy * 0.28);
 
-    // Sudden 2-Beat Blackout Transition (transitionId === 4): Beat 30 completely silent!
-    if (isTransition && stage.transitionId === 4 && localBeat === 30) {
-      nextStep16th += 1;
-      continue;
-    }
-
-    // DJ Booth Highpass Sweep during Transition (Beats 28..30) -> SLAM open on Beat 0!
+    // Smooth DJ Booth Highpass Sweep during Transition (Beats 28..30) -> SLAM open on Beat 0 & Beat 16
     if (stepInBeat === 0) {
-      if (localBeat === 0) {
+      if (localBeat === 0 || localBeat === 16) {
         audio.setBuildHighpass(20, stepAudioSec);
-      } else if (isTransition && stage.transitionId !== 6 && stage.transitionId !== 4) {
-        audio.setBuildHighpass(150 + (localBeat - 28) * 260, stepAudioSec);
-      } else if (localBeat === 16) {
-        audio.setBuildHighpass(20, stepAudioSec);
+      } else if (isTransition) {
+        audio.setBuildHighpass(110 + (localBeat - 28) * 130, stepAudioSec);
       }
     }
 
@@ -456,137 +452,117 @@ function scheduleAudioAndEnemies(): void {
       (ev) => Math.round(ev.offsetInBeat * 4) === stepInBeat
     );
 
+    const isPsyKick =
+      stage.bassMode === 'fullon_gallop' ||
+      stage.bassMode === 'goa_octave' ||
+      stage.bassMode === 'hitech_fm';
+
     // =========================================================
-    // A) TRANSITION SECTIONS (Beats 28..30 — 8 distinct grooves)
+    // A) UNIFIED SMOOTH PRE-DROP BUILD (Beats 28..30, same tempo & key)
     // =========================================================
     if (isTransition) {
-      if (stage.transitionId === 1) {
-        // Fred Chord-Chop Gate: kick/bass muted, gated chord stabs pulse!
-        if (stepInBeat % 2 === 0) {
-          audio.playClubChordStab(stepAudioSec, barChordRoot + 12, stepDurSec * 1.4, 0.12);
+      if (stepInBeat === 0) {
+        if (isPsyKick) {
+          audio.playPsyKick(stepAudioSec, 0.94, beatDurSec);
+        } else {
+          audio.playClubKick(stepAudioSec, beatDurSec, 0.94);
         }
-        if (localBeat === 30 && stepInBeat === 0) {
-          audio.playUkBreakSnare(stepAudioSec, 0.36, false);
-        }
-      } else if (stage.transitionId === 6) {
-        // Half-Time Giant Stomps (28.0, 29.5, 30.5 booming kicks & sub!)
-        if (matchingTarget) {
-          audio.playClubKick(stepAudioSec, beatDurSec, 1.2);
-          audio.playReeseSubBass(stepAudioSec, bassMidi, beatDurSec * 0.9, cutoff);
-          audio.playUkBreakSnare(stepAudioSec, 0.34, false);
-        }
-      } else {
-        if (stepInBeat === 0 && localBeat === 28) {
+        if (localBeat === 28) {
           audio.playRiserSweep(stepAudioSec, beatDurSec * 2.85);
         }
-        if (stepInBeat === 0 && stage.transitionId !== 4) {
-          audio.playClubKick(stepAudioSec, beatDurSec, 0.9);
-        } else if (matchingTarget) {
-          audio.playUkBreakSnare(stepAudioSec, 0.32, matchingTarget.kind === 'twin');
-        }
-        if (stage.transitionId === 7 && stepInBeat % 2 === 0) {
-          audio.playSnareRollHit(stepAudioSec, 0.52 + (localBeat - 28) * 0.18);
-        }
+      }
+      if (localBeat === 28 && stepInBeat === 0) {
+        audio.playSnareRollHit(stepAudioSec, 0.45);
+      } else if (localBeat === 29 && (stepInBeat === 0 || stepInBeat === 2)) {
+        audio.playSnareRollHit(stepAudioSec, stepInBeat === 0 ? 0.58 : 0.66);
+      } else if (localBeat === 30 && (stepInBeat === 0 || stepInBeat === 2)) {
+        audio.playSnareRollHit(stepAudioSec, stepInBeat === 0 ? 0.76 : 0.88);
       }
     } else {
       // =========================================================
-      // B) GENRE-AUTHENTIC DRUM & BASS GROOVES (Beats 0..27)
+      // B) COHESIVE 4-ON-THE-FLOOR CLUB GROOVES (Beats 0..27)
       // =========================================================
       const groove = stage.drumGroove;
 
       if (groove === 'tech_house') {
-        // Mau P: 4-on-floor kick, kick dropout + warm tom fill at beats 7 & 15!
-        const isDropoutFill = !isDropSection && pb === 7;
-        if (isDropoutFill) {
-          if (stepInBeat === 0) audio.playClubTomFill(stepAudioSec, 128, -0.3, 0.3);
-          if (stepInBeat === 2) audio.playClubTomFill(grooveAudioSec, 102, 0.35, 0.34);
-        } else if (stepInBeat === 0) {
-          audio.playClubKick(stepAudioSec, beatDurSec, localBeat === 0 || localBeat === 16 ? 1.18 : 1.0);
+        if (stepInBeat === 0) {
+          audio.playClubKick(stepAudioSec, beatDurSec, localBeat === 0 || localBeat === 16 ? 1.16 : 1.0);
         }
         if (stepInBeat === 0 && localBeat % 2 === 1) {
           audio.playClap(stepAudioSec, isDropSection ? 0.34 : 0.28);
         }
         if (stepInBeat === 2) {
-          audio.playHat(grooveAudioSec, isDropSection, isDropSection ? 0.21 : 0.15);
+          audio.playHat(grooveAudioSec, isDropSection, isDropSection ? 0.2 : 0.15);
+        } else if (!isDropSection && pb === 7 && stepInBeat === 3) {
+          audio.playClubTomFill(grooveAudioSec, 118, 0.32, 0.28);
         } else if (isDropSection && stepInBeat === 3 && localBeat % 2 === 0) {
-          audio.playRimPerc(grooveAudioSec, 560 + pb * 30, pb % 2 === 0 ? -0.4 : 0.4, 0.1);
+          audio.playRimPerc(grooveAudioSec, 560 + pb * 30, pb % 2 === 0 ? -0.38 : 0.38, 0.1);
         }
       } else if (groove === 'minimal_tech') {
-        // Boris Brejcha: clean dry kick, spacious open air + pad swell on Drop!
         if (stepInBeat === 0) {
-          audio.playPsyKick(stepAudioSec, localBeat === 0 || localBeat === 16 ? 1.12 : 0.96, beatDurSec);
-          if (isDropSection && (localBeat === 16 || localBeat === 20 || localBeat === 24)) {
-            audio.playMinimalPadSwell(stepAudioSec, barChordRoot, beatDurSec * 3.8, 0.08);
+          audio.playPsyKick(stepAudioSec, localBeat === 0 || localBeat === 16 ? 1.12 : 0.98, beatDurSec);
+          if (localBeat === 16 || localBeat === 24) {
+            audio.playMinimalPadSwell(stepAudioSec, barChordRoot, beatDurSec * 3.8, 0.075, barIsMajor);
           }
         }
-        if (stepInBeat === 0 && localBeat % 2 === 1 && isDropSection) {
-          audio.playClap(stepAudioSec, 0.24);
+        if (stepInBeat === 0 && localBeat % 2 === 1) {
+          audio.playClap(stepAudioSec, isDropSection ? 0.26 : 0.22);
         }
-        if (isDropSection && stepInBeat === 2) {
-          audio.playHat(grooveAudioSec, false, 0.15);
+        if (stepInBeat === 2) {
+          audio.playHat(grooveAudioSec, isDropSection, isDropSection ? 0.16 : 0.12);
         }
         if (stepInBeat === 3 && !leadNote) {
-          audio.playRimPerc(grooveAudioSec, 620 + pb * 45, localBeat % 2 === 0 ? -0.48 : 0.48, 0.11);
+          audio.playRimPerc(grooveAudioSec, 620 + pb * 45, localBeat % 2 === 0 ? -0.45 : 0.45, 0.1);
         }
       } else if (groove === 'uk_garage_break') {
-        // Fred again..: Authentic 2-Step syncopated UK Garage kick + crisp snare!
-        const kickOnStep0 = stepInBeat === 0 && pb % 2 === 0;
-        const kickOnOff8th = stepInBeat === 2 && (pb === 1 || pb === 5);
-        const kickOn16thPickup = stepInBeat === 3 && pb === 3;
-        if (kickOnStep0 || kickOnOff8th || kickOn16thPickup) {
-          audio.playClubKick(stepAudioSec, beatDurSec, kickOnStep0 ? 1.06 : 0.9);
+        // Steady 4-on-floor pulse with crisp UK breakbeat snare shuffle!
+        if (stepInBeat === 0) {
+          audio.playClubKick(stepAudioSec, beatDurSec, localBeat === 0 || localBeat === 16 ? 1.14 : 1.0);
+          if (localBeat === 16 || localBeat === 24) {
+            audio.playMinimalPadSwell(stepAudioSec, barChordRoot, beatDurSec * 3.8, 0.075, barIsMajor);
+          }
         }
         if (stepInBeat === 0 && pb % 2 === 1) {
-          audio.playUkBreakSnare(stepAudioSec, isDropSection ? 0.38 : 0.32, false);
-        } else if (stepInBeat === 3 && pb % 4 === 2) {
-          audio.playUkBreakSnare(grooveAudioSec, 0.26, true);
+          audio.playUkBreakSnare(stepAudioSec, isDropSection ? 0.36 : 0.3, false);
+        } else if ((stepInBeat === 3 && pb % 2 === 1) || (pb === 7 && stepInBeat === 1)) {
+          audio.playUkBreakSnare(grooveAudioSec, 0.22, true);
         }
         if (stepInBeat === 2) {
           audio.playHat(grooveAudioSec, isDropSection && pb % 2 === 1, 0.17);
         }
-        if (stepInBeat === 0 && isDropSection && (localBeat === 16 || localBeat === 22)) {
-          audio.playMinimalPadSwell(stepAudioSec, barChordRoot, beatDurSec * 3.5, 0.07);
-        }
       } else if (groove === 'broken_techno') {
-        // Rumble Dub-Techno: syncopated warehouse broken kick + cavernous clap
-        const brokenKick =
-          (stepInBeat === 0 && (pb % 4 === 0 || pb % 4 === 3)) ||
-          (stepInBeat === 2 && pb % 4 === 1) ||
-          (stepInBeat === 3 && pb % 4 === 2);
-        if (brokenKick) {
-          audio.playClubKick(stepAudioSec, beatDurSec, stepInBeat === 0 ? 1.1 : 0.92);
+        if (stepInBeat === 0) {
+          audio.playClubKick(stepAudioSec, beatDurSec, localBeat === 0 || localBeat === 16 ? 1.16 : 1.02);
         }
         if (stepInBeat === 0 && pb % 2 === 1) {
-          audio.playUkBreakSnare(stepAudioSec, 0.36, false);
-        } else if (stepInBeat === 2 && isDropSection) {
-          audio.playHat(stepAudioSec, true, 0.18);
+          audio.playClap(stepAudioSec, 0.28);
+          audio.playUkBreakSnare(stepAudioSec, 0.24, false);
+        } else if (stepInBeat === 2) {
+          audio.playHat(stepAudioSec, true, 0.19);
+        } else if (stepInBeat === 1 || stepInBeat === 3) {
+          audio.playHat(stepAudioSec, false, 0.075);
         }
       } else {
-        // hardgroove_acid: relentless driving Berlin kick + tribal tom syncopation
+        // hardgroove_acid: relentless 4-on-floor + driving hi-hat & tribal turnaround tom
         if (stepInBeat === 0) {
           audio.playPsyKick(stepAudioSec, localBeat === 0 || localBeat === 16 ? 1.16 : 1.04, beatDurSec);
-          if (localBeat % 2 === 1) audio.playClap(stepAudioSec, 0.32);
+          if (localBeat % 2 === 1) audio.playClap(stepAudioSec, 0.31);
         } else if (stepInBeat === 2) {
-          audio.playHat(grooveAudioSec, isDropSection, 0.2);
-          if (stageIdx >= 7 && pb === 7) {
-            audio.playPsyZap(grooveAudioSec, localBeat % 16 === 15, (localBeat % 3 - 1) * 0.5, 0.11);
-          }
-        } else if (stepInBeat === 3 && localBeat % 2 === 0) {
-          audio.playClubTomFill(grooveAudioSec, 118 + pb * 8, pb % 2 === 0 ? -0.5 : 0.5, 0.22);
+          audio.playHat(grooveAudioSec, isDropSection, 0.19);
+        } else if (stepInBeat === 3 && pb === 7) {
+          audio.playClubTomFill(grooveAudioSec, 118 + pb * 6, -0.35, 0.24);
         }
       }
 
-      // Beat 0 / Beat 16 Drop Impact Crash & Chord Stab
+      // Beat 0 / Beat 16 Drop Impact Crash & Diatonic Chord Stab
       if (stepInBeat === 0 && (localBeat === 0 || localBeat === 16)) {
-        audio.playCrash(stepAudioSec, localBeat === 16 ? 0.3 : 0.22);
-        audio.playClubChordStab(stepAudioSec, barChordRoot + 12, 0.2, 0.11);
+        audio.playCrash(stepAudioSec, localBeat === 16 ? 0.28 : 0.2);
+        audio.playClubChordStab(stepAudioSec, barChordRoot + 12, 0.2, 0.105, barIsMajor);
       }
 
-      // Sparse Musical Bassline Driven by stage.bassMask16 (0 = space/pocket!)
+      // Bar-Locked Diatonic Bassline (never overlaps kick on step 0)
       const bassMask = stage.bassMask16[nextStep16th % stage.bassMask16.length];
-      if ((groove === 'uk_garage_break' || groove === 'broken_techno') && stepInBeat === 0 && pb % 2 === 0) {
-        audio.playReeseSubBass(stepAudioSec, bassMidi, beatDurSec * 1.35, cutoff * 0.72);
-      } else if (bassMask > 0) {
+      if (bassMask > 0) {
         const isAccent = bassMask === 2;
         if (stage.bassMode === 'maup_glide') {
           audio.playMauPBass(grooveAudioSec, bassMidi, prevBassMidi, stepDurSec * 1.25, cutoff, isAccent);
@@ -594,30 +570,28 @@ function scheduleAudioAndEnemies(): void {
         } else if (stage.bassMode === 'boris_minimal') {
           audio.playBorisBass(stepAudioSec, bassMidi, stepDurSec * 0.9, cutoff, isAccent);
         } else if (stage.bassMode === 'fred_rumble') {
-          audio.playFredRumbleBass(grooveAudioSec, bassMidi, stepDurSec * 1.35, cutoff);
+          audio.playFredRumbleBass(grooveAudioSec, bassMidi, stepDurSec * 1.25, cutoff);
         } else if (stage.bassMode === 'offbeat') {
           audio.playAcidNote(stepAudioSec, bassMidi, cutoff, isAccent, 0.12);
         } else if (stage.bassMode === 'fullon_gallop') {
           audio.playPsyBass(stepAudioSec, bassMidi, stepDurSec * 0.85, cutoff, isAccent);
-        } else if (stage.bassMode === 'goa_octave') {
-          audio.playPsyBass(stepAudioSec, bassMidi + (isAccent ? 12 : 0), stepDurSec * 0.85, cutoff + 180, isAccent);
         } else {
-          audio.playPsyBass(stepAudioSec, bassMidi + (isAccent ? 7 : 0), stepDurSec * 0.8, cutoff + 320, isAccent);
+          audio.playPsyBass(stepAudioSec, bassMidi, stepDurSec * 0.85, cutoff + 180, isAccent);
         }
       }
 
-      // Syncopated Chart-Locked Percussion Accent (natural rhythmic pocket!)
+      // Subtle Chart-Locked Percussion Accent
       if (matchingTarget && (stepInBeat !== 0 || matchingTarget.kind === 'heavy')) {
         if (matchingTarget.kind === 'heavy') {
-          audio.playClap(stepAudioSec, 0.18);
+          audio.playClap(stepAudioSec, 0.16);
         } else if (matchingTarget.kind === 'twin') {
-          audio.playRimPerc(stepAudioSec, 720, matchingTarget.lane * 0.45, 0.12);
+          audio.playRimPerc(stepAudioSec, 720, matchingTarget.lane * 0.42, 0.1);
         }
       }
 
-      // Sidechained Chord Stabs gluing offbeat groove
+      // Sidechained Diatonic Chord Stabs gluing offbeat groove
       if (stepInBeat === 2 && localBeat % 2 === 0 && (isDropSection || pb % 4 === 2)) {
-        audio.playClubChordStab(grooveAudioSec, barChordRoot + 12, 0.15, 0.068);
+        audio.playClubChordStab(grooveAudioSec, barChordRoot + 12, 0.15, 0.065, barIsMajor);
       }
     }
 
@@ -2048,6 +2022,12 @@ shareCardBtn.addEventListener('click', () => {
 });
 
 onLangChange(() => updateLanguageTexts());
+initMobileGameViewport({
+  canvas,
+  onFirstUnlock: () => {
+    void audio.unlock();
+  }
+});
 resizeCanvas();
 setOverlayVisibility();
 updateLanguageTexts();

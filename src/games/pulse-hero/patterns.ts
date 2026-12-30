@@ -2,6 +2,7 @@ import type { ClubSynthStyle, PsySubgenre, SequencedLeadVoice } from '../../core
 
 export type EnemyKind = 'drone' | 'twin' | 'heavy' | 'drop';
 export type BeatSubdivision = 0 | 0.25 | 0.5 | 0.75;
+export type DiatonicChordDegree = 0 | 3 | 5 | 7 | 8 | 10;
 export type BassMode =
   | 'maup_glide'
   | 'boris_minimal'
@@ -53,6 +54,9 @@ export interface StageThemeSpec {
   bgStyle: BgStyle;
   bassNotes: number[];
   chordRoots: [number, number, number, number];
+  chordDegrees: [DiatonicChordDegree, DiatonicChordDegree, DiatonicChordDegree, DiatonicChordDegree];
+  chordIsMajor: [boolean, boolean, boolean, boolean];
+  scalePitchClasses: number[];
   leadNotes128: number[];
   leadNotes64: number[];
   jamMelody: number[];
@@ -70,41 +74,30 @@ export interface EnemySpawnSpec {
 
 export const BEATS_PER_STAGE = 32;
 
-interface ChartHitCell {
-  step: 0 | 1 | 2 | 3;
-  kind: EnemyKind;
-  semitone: number;
-  holdSteps?: number;
-}
+// Pure 7-note Natural Minor (Aeolian) intervals
+const AEOLIAN_INTERVALS = [0, 2, 3, 5, 7, 8, 10] as const;
 
-interface GhostNoteCell {
-  step: 0 | 1 | 2 | 3;
-  semitone: number;
-  holdSteps?: number;
-}
-
-interface BeatArrangement {
-  hits: ChartHitCell[];
-  ghosts?: GhostNoteCell[];
-}
-
-// Sparse rhythmic bass masks (0 = rest/pocket, 1 = groove note, 2 = accented glide/stab)
+// Kick-safe bass masks: steps 0, 4, 8, 12 are ALWAYS 0 so sub never fights the 4-on-floor kick
 const BASS_MASKS: Record<DrumGrooveStyle, number[]> = {
-  // Mau P style bouncy offbeat + syncopated pocket
-  tech_house: [0, 0, 2, 1, 0, 1, 2, 0, 0, 0, 2, 1, 0, 1, 0, 2],
-  // Boris Brejcha spacious minimal call-and-echo
-  minimal_tech: [0, 0, 2, 0, 0, 1, 2, 0, 0, 1, 2, 0, 0, 0, 2, 1],
-  // Fred again.. UK garage 2-step sub + Reese tail
-  uk_garage_break: [2, 0, 0, 1, 0, 0, 2, 0, 0, 1, 0, 0, 2, 0, 1, 0],
-  // Rumble dub-techno sub knocks
-  broken_techno: [2, 0, 0, 0, 0, 0, 2, 1, 0, 0, 0, 2, 0, 1, 0, 0],
-  // Berlin hardgroove / 303 rolling momentum
-  hardgroove_acid: [0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 1, 0, 2, 1, 2]
+  tech_house: [0, 0, 2, 1, 0, 0, 2, 0, 0, 0, 2, 1, 0, 1, 2, 0],
+  minimal_tech: [0, 0, 2, 0, 0, 1, 2, 0, 0, 0, 2, 0, 0, 1, 2, 1],
+  uk_garage_break: [0, 0, 2, 0, 0, 1, 2, 0, 0, 0, 2, 1, 0, 0, 2, 0],
+  broken_techno: [0, 1, 2, 0, 0, 1, 2, 1, 0, 1, 2, 0, 0, 1, 2, 1],
+  hardgroove_acid: [0, 1, 2, 1, 0, 0, 2, 1, 0, 1, 2, 1, 0, 2, 1, 2]
 };
 
-interface StageBlueprint {
-  bpm: number;
-  codeName: string;
+interface MelodicNoteSpec {
+  beat: number;
+  step: 0 | 1 | 2 | 3;
+  semitone: number;
+  holdSteps: number;
+  minTier: 1 | 2 | 3 | 4 | 5;
+  kind?: EnemyKind;
+}
+
+interface ComposedTrack {
+  id: number;
+  codeTag: string;
   titleKo: string;
   titleEn: string;
   subgenre: PsySubgenre;
@@ -113,27 +106,60 @@ interface StageBlueprint {
   synthStyle: ClubSynthStyle;
   leadVoice: SequencedLeadVoice;
   drumGroove: DrumGrooveStyle;
-  transitionId: number;
   bassMode: BassMode;
   swingMs: number;
-  symmetryFolds: number;
-  fmRatio: number;
+  chordDegrees: [DiatonicChordDegree, DiatonicChordDegree, DiatonicChordDegree, DiatonicChordDegree];
+  bgStyle: BgStyle;
   primary: string;
   secondary: string;
-  bgTop: string;
   bgBottom: string;
-  bgStyle: BgStyle;
-  rootMidi: number;
-  bassNotes: number[];
-  chordRoots: [number, number, number, number];
-  arpNotes: number[];
-  cutoffBase: number;
+  notes: MelodicNoteSpec[];
 }
 
-const STAGE_BLUEPRINTS: StageBlueprint[] = [
+function n(
+  beat: number,
+  step: 0 | 1 | 2 | 3,
+  semitone: number,
+  holdSteps = 2,
+  minTier: 1 | 2 | 3 | 4 | 5 = 1,
+  kind: EnemyKind = 'drone'
+): MelodicNoteSpec {
+  return { beat, step, semitone, holdSteps, minTier, kind };
+}
+
+function wrapSubBassMidi(midi: number): number {
+  let m = midi;
+  while (m < 28) m += 12;
+  while (m > 39) m -= 12;
+  return m;
+}
+
+function wrapMidRoot(midi: number): number {
+  let m = midi;
+  while (m < 36) m += 12;
+  while (m > 47) m -= 12;
+  return m;
+}
+
+function wrapMelodicMidi(midi: number): number {
+  let m = midi;
+  while (m < 48) m += 12;
+  while (m > 84) m -= 12;
+  return m;
+}
+
+function isDiatonicMinorInterval(semitone: number): boolean {
+  const pc = ((semitone % 12) + 12) % 12;
+  return pc === 0 || pc === 2 || pc === 3 || pc === 5 || pc === 7 || pc === 8 || pc === 10;
+}
+
+// 8 Full 32-Beat Composed Diatonic Club Tracks (~54-58 continuous melody notes each;
+// minTier 1..5 reveals ~27 -> ~36 -> ~43 -> ~50 -> ~56 playable targets smoothly)
+const COMPOSED_TRACKS: ComposedTrack[] = [
+  // TRACK 0: MAU P BOUNCE (Dirty Tech-House Brass Pocket, i - i - VI - VII)
   {
-    bpm: 124,
-    codeName: '01 // MAU P BOUNCE',
+    id: 0,
+    codeTag: 'MAU P BOUNCE',
     titleKo: '암스테르담 바운스',
     titleEn: 'MAU P BOUNCE',
     subgenre: 'techno',
@@ -142,25 +168,87 @@ const STAGE_BLUEPRINTS: StageBlueprint[] = [
     synthStyle: 'maup_stab',
     leadVoice: 'maup_brass',
     drumGroove: 'tech_house',
-    transitionId: 0,
     bassMode: 'maup_glide',
-    swingMs: 12,
-    symmetryFolds: 6,
-    fmRatio: 1.5,
+    swingMs: 10,
+    chordDegrees: [0, 0, 8, 10],
+    bgStyle: 'samurai_ecg',
     primary: '#ff2a5f',
     secondary: '#00f0ff',
-    bgTop: '#040508',
-    bgBottom: '#0a0b12',
-    bgStyle: 'samurai_ecg',
-    rootMidi: 66, // F#4
-    bassNotes: [30, 30, 30, 31, 30, 30, 33, 28, 30, 30, 30, 31, 37, 35, 33, 28],
-    chordRoots: [42, 43, 45, 40],
-    arpNotes: [54, 57, 61, 57, 55, 59, 62, 59, 57, 61, 64, 61, 52, 55, 59, 55],
-    cutoffBase: 1420
+    bgBottom: '#0a0b14',
+    notes: [
+      // Bar 0 (0..7) — i chord
+      n(0, 0, 0, 2, 1, 'drone'),
+      n(0, 2, 3, 2, 3, 'twin'),
+      n(1, 0, 7, 2, 2, 'drone'),
+      n(1, 3, 5, 1, 5, 'twin'),
+      n(2, 0, 3, 2, 1, 'drone'),
+      n(2, 2, 0, 2, 4, 'twin'),
+      n(3, 0, 7, 2, 1, 'heavy'),
+      n(4, 0, 0, 2, 2, 'drone'),
+      n(4, 2, 3, 2, 4, 'twin'),
+      n(5, 2, 10, 2, 1, 'twin'),
+      n(6, 0, 7, 2, 1, 'heavy'),
+      n(6, 2, 5, 2, 5, 'twin'),
+      n(7, 2, 3, 2, 3, 'twin'),
+      // Bar 1 (8..15) — i chord switch-up
+      n(8, 0, 0, 2, 1, 'drone'),
+      n(8, 2, 5, 2, 4, 'twin'),
+      n(9, 0, 3, 2, 1, 'drone'),
+      n(9, 2, 5, 2, 1, 'twin'),
+      n(10, 0, 7, 2, 1, 'heavy'),
+      n(10, 2, 10, 2, 5, 'twin'),
+      n(11, 2, 7, 2, 2, 'drone'),
+      n(12, 0, 3, 2, 3, 'drone'),
+      n(12, 2, 5, 2, 4, 'twin'),
+      n(13, 0, 5, 2, 1, 'drone'),
+      n(13, 3, 3, 1, 5, 'twin'),
+      n(14, 0, 0, 3, 1, 'heavy'),
+      n(15, 2, 7, 2, 2, 'twin'),
+      // Drop Bar 2 (16..23) — VI chord lift
+      n(16, 0, 12, 2, 1, 'heavy'),
+      n(16, 2, 10, 2, 3, 'twin'),
+      n(17, 0, 8, 2, 2, 'drone'),
+      n(17, 2, 12, 2, 1, 'twin'),
+      n(18, 0, 15, 2, 1, 'heavy'),
+      n(18, 2, 12, 2, 4, 'twin'),
+      n(19, 0, 10, 2, 3, 'drone'),
+      n(19, 2, 12, 2, 5, 'twin'),
+      n(20, 0, 8, 2, 1, 'drone'),
+      n(20, 2, 12, 2, 1, 'twin'),
+      n(21, 0, 15, 2, 1, 'drone'),
+      n(21, 2, 12, 2, 4, 'twin'),
+      n(22, 0, 10, 2, 1, 'heavy'),
+      n(22, 2, 8, 2, 5, 'twin'),
+      n(23, 2, 12, 2, 2, 'twin'),
+      // Drop Tail Bar 3a (24..27) — VII chord resolve
+      n(24, 0, 10, 2, 1, 'drone'),
+      n(24, 2, 14, 2, 1, 'twin'),
+      n(25, 0, 15, 2, 1, 'drone'),
+      n(25, 2, 14, 2, 3, 'twin'),
+      n(26, 0, 12, 2, 1, 'heavy'),
+      n(26, 2, 10, 2, 4, 'twin'),
+      n(27, 0, 7, 2, 2, 'drone'),
+      n(27, 2, 10, 2, 5, 'twin'),
+      // Pre-Drop Build (28..30) -> Beat 31 Vacuum
+      n(28, 0, 7, 2, 1, 'drone'),
+      n(28, 2, 10, 2, 2, 'twin'),
+      n(29, 0, 12, 2, 1, 'drone'),
+      n(29, 2, 14, 2, 3, 'twin'),
+      n(30, 0, 15, 2, 1, 'heavy'),
+      n(30, 2, 12, 2, 2, 'heavy'),
+      // Extra Tier 5 melodic embellishments (diatonic)
+      n(1, 2, 5, 2, 5, 'twin'),
+      n(3, 2, 3, 2, 5, 'twin'),
+      n(5, 0, 7, 2, 5, 'drone'),
+      n(7, 0, 5, 2, 5, 'drone'),
+      n(11, 0, 5, 2, 5, 'drone')
+    ]
   },
+
+  // TRACK 1: BORIS MINIMAL ECHO (High-Tech Minimal Octave Pluck, i - VI - III - VII)
   {
-    bpm: 128,
-    codeName: '02 // BORIS MINIMAL',
+    id: 1,
+    codeTag: 'BORIS MINIMAL',
     titleKo: '하이테크 미니멀 에코',
     titleEn: 'BORIS MINIMAL ECHO',
     subgenre: 'prog_psy',
@@ -169,106 +257,352 @@ const STAGE_BLUEPRINTS: StageBlueprint[] = [
     synthStyle: 'boris_minimal',
     leadVoice: 'boris_pluck',
     drumGroove: 'minimal_tech',
-    transitionId: 1,
     bassMode: 'boris_minimal',
-    swingMs: 6,
-    symmetryFolds: 8,
-    fmRatio: 2.0,
+    swingMs: 4,
+    chordDegrees: [0, 8, 3, 10],
+    bgStyle: 'monochrome_invert',
     primary: '#00f0ff',
     secondary: '#ff2a5f',
-    bgTop: '#040406',
-    bgBottom: '#09090d',
-    bgStyle: 'monochrome_invert',
-    rootMidi: 62, // D4
-    bassNotes: [26, 38, 26, 26, 29, 38, 28, 26, 26, 38, 33, 26, 34, 38, 36, 33],
-    chordRoots: [38, 41, 45, 46],
-    arpNotes: [50, 57, 62, 57, 53, 57, 65, 57, 55, 62, 69, 62, 58, 62, 65, 62],
-    cutoffBase: 1580
+    bgBottom: '#090910',
+    notes: [
+      // Bar 0 (0..7) — i chord
+      n(0, 0, 0, 2, 1, 'drone'),
+      n(0, 2, 12, 2, 2, 'twin'),
+      n(1, 2, 10, 2, 4, 'twin'),
+      n(2, 0, 3, 2, 1, 'drone'),
+      n(2, 2, 12, 2, 1, 'twin'),
+      n(3, 0, 7, 2, 1, 'heavy'),
+      n(3, 2, 5, 2, 5, 'twin'),
+      n(4, 0, 8, 2, 1, 'drone'),
+      n(4, 2, 7, 2, 3, 'twin'),
+      n(5, 0, 5, 2, 2, 'drone'),
+      n(5, 2, 3, 2, 4, 'twin'),
+      n(6, 0, 2, 2, 1, 'heavy'),
+      n(7, 2, 7, 2, 3, 'twin'),
+      // Bar 1 (8..15) — VI chord (0, 3, 8, 12 fit Ab/VI cleanly)
+      n(8, 0, 8, 2, 1, 'drone'),
+      n(8, 2, 12, 2, 1, 'twin'),
+      n(9, 0, 15, 2, 1, 'heavy'),
+      n(9, 2, 12, 2, 5, 'twin'),
+      n(10, 2, 8, 2, 2, 'drone'),
+      n(11, 2, 10, 2, 1, 'twin'),
+      n(12, 0, 8, 2, 1, 'drone'),
+      n(12, 2, 7, 2, 4, 'twin'),
+      n(13, 0, 3, 2, 1, 'drone'),
+      n(13, 2, 2, 2, 2, 'twin'),
+      n(14, 0, 0, 3, 1, 'heavy'),
+      n(15, 2, 7, 2, 3, 'twin'),
+      // Drop Bar 2 (16..23) — III chord (3, 7, 10, 15)
+      n(16, 0, 15, 2, 1, 'heavy'),
+      n(16, 2, 14, 2, 1, 'twin'),
+      n(17, 0, 10, 2, 1, 'drone'),
+      n(17, 2, 12, 2, 4, 'twin'),
+      n(18, 0, 15, 2, 1, 'heavy'),
+      n(18, 2, 12, 2, 5, 'twin'),
+      n(19, 0, 7, 2, 2, 'drone'),
+      n(19, 2, 10, 2, 3, 'twin'),
+      n(20, 0, 10, 2, 1, 'drone'),
+      n(20, 2, 12, 2, 1, 'twin'),
+      n(21, 0, 15, 2, 2, 'drone'),
+      n(21, 2, 7, 2, 1, 'twin'),
+      n(22, 0, 8, 2, 1, 'drone'),
+      n(22, 2, 10, 2, 1, 'twin'),
+      n(23, 0, 12, 2, 1, 'heavy'),
+      n(23, 2, 15, 2, 5, 'twin'),
+      // Drop Bar 3a (24..27) — VII chord (2, 5, 10, 14)
+      n(24, 0, 10, 2, 1, 'drone'),
+      n(24, 2, 14, 2, 3, 'twin'),
+      n(25, 0, 10, 2, 1, 'drone'),
+      n(25, 2, 12, 2, 1, 'twin'),
+      n(26, 0, 14, 2, 1, 'heavy'),
+      n(26, 2, 10, 2, 4, 'twin'),
+      n(27, 0, 7, 2, 2, 'drone'),
+      n(27, 2, 5, 2, 5, 'twin'),
+      // Pre-Drop Build (28..30)
+      n(28, 0, 7, 2, 1, 'drone'),
+      n(28, 2, 10, 2, 2, 'twin'),
+      n(29, 0, 12, 2, 1, 'drone'),
+      n(29, 2, 15, 2, 3, 'twin'),
+      n(30, 0, 14, 2, 1, 'heavy'),
+      n(30, 2, 15, 2, 2, 'heavy'),
+      // Extra Tier 5 melodic embellishments (diatonic)
+      n(1, 0, 7, 2, 5, 'drone'),
+      n(7, 0, 3, 2, 5, 'drone'),
+      n(10, 0, 10, 2, 5, 'drone'),
+      n(11, 0, 8, 2, 5, 'drone'),
+      n(15, 0, 3, 2, 5, 'drone')
+    ]
   },
+
+  // TRACK 2: FRED EUPHORIA (Euphoric UK Club House, i - VI - VII - v)
   {
-    bpm: 132,
-    codeName: '03 // UK GARAGE',
-    titleKo: '보일러 2-스텝 개러지',
-    titleEn: 'FRED UK GARAGE',
+    id: 2,
+    codeTag: 'FRED EUPHORIA',
+    titleKo: '라이츠 유포리아',
+    titleEn: 'FRED EUPHORIA',
     subgenre: 'fullon',
-    subgenreLabel: 'UK 2-STEP TRESILLO',
+    subgenreLabel: 'UK EUPHORIC CLUB',
     artistVibe: 'FRED AGAIN..',
     synthStyle: 'fred_euphoria',
     leadVoice: 'fred_anthem',
     drumGroove: 'uk_garage_break',
-    transitionId: 2,
     bassMode: 'fred_rumble',
-    swingMs: 11,
-    symmetryFolds: 6,
-    fmRatio: 1.5,
+    swingMs: 8,
+    chordDegrees: [0, 8, 10, 7],
+    bgStyle: 'motion_4096',
     primary: '#00f0ff',
     secondary: '#fde047',
-    bgTop: '#040508',
     bgBottom: '#08101c',
-    bgStyle: 'motion_4096',
-    rootMidi: 60, // C4
-    bassNotes: [24, 24, 24, 27, 24, 24, 31, 22, 24, 27, 31, 29, 24, 22, 20, 22],
-    chordRoots: [36, 44, 43, 46],
-    arpNotes: [48, 55, 58, 55, 51, 58, 62, 58, 55, 62, 65, 62, 53, 60, 63, 60],
-    cutoffBase: 1620
+    notes: [
+      // Bar 0 (0..7) — i chord
+      n(0, 0, 0, 1, 1, 'drone'),
+      n(0, 3, 7, 1, 1, 'twin'),
+      n(1, 2, 10, 2, 1, 'drone'),
+      n(2, 0, 12, 2, 1, 'heavy'),
+      n(2, 2, 10, 2, 4, 'twin'),
+      n(3, 2, 7, 2, 3, 'twin'),
+      n(4, 0, 7, 2, 1, 'drone'),
+      n(4, 2, 10, 2, 5, 'twin'),
+      n(5, 2, 5, 2, 1, 'twin'),
+      n(6, 0, 3, 2, 1, 'heavy'),
+      n(6, 2, 5, 2, 4, 'twin'),
+      n(7, 2, 7, 2, 2, 'twin'),
+      // Bar 1 (8..15) — VI chord
+      n(8, 0, 8, 2, 1, 'drone'),
+      n(8, 2, 3, 2, 1, 'twin'),
+      n(9, 0, 7, 2, 3, 'drone'),
+      n(9, 2, 12, 2, 1, 'twin'),
+      n(10, 0, 15, 2, 1, 'heavy'),
+      n(10, 2, 12, 2, 5, 'twin'),
+      n(11, 2, 8, 2, 2, 'drone'),
+      n(12, 0, 12, 1, 1, 'drone'),
+      n(12, 3, 10, 1, 1, 'twin'),
+      n(13, 2, 7, 2, 1, 'drone'),
+      n(14, 0, 3, 2, 1, 'heavy'),
+      n(14, 2, 7, 2, 4, 'twin'),
+      n(15, 2, 10, 2, 3, 'twin'),
+      // Drop Bar 2 (16..23) — VII chord anthem
+      n(16, 0, 14, 1, 1, 'heavy'),
+      n(16, 3, 12, 1, 1, 'twin'),
+      n(17, 2, 10, 2, 1, 'drone'),
+      n(18, 0, 15, 2, 1, 'heavy'),
+      n(18, 2, 14, 2, 4, 'twin'),
+      n(19, 2, 10, 2, 2, 'twin'),
+      n(20, 0, 10, 2, 1, 'drone'),
+      n(20, 2, 12, 2, 1, 'twin'),
+      n(21, 0, 14, 2, 1, 'drone'),
+      n(21, 2, 12, 2, 1, 'twin'),
+      n(22, 0, 10, 2, 1, 'heavy'),
+      n(22, 2, 7, 2, 5, 'twin'),
+      n(23, 2, 10, 2, 3, 'twin'),
+      // Drop Bar 3a (24..27) — v chord resolve
+      n(24, 0, 7, 1, 1, 'drone'),
+      n(24, 3, 10, 1, 1, 'twin'),
+      n(25, 2, 12, 2, 1, 'drone'),
+      n(26, 0, 15, 2, 1, 'heavy'),
+      n(26, 2, 14, 2, 4, 'twin'),
+      n(27, 0, 12, 2, 1, 'twin'),
+      n(27, 2, 10, 2, 5, 'twin'),
+      // Pre-Drop Build (28..30)
+      n(28, 0, 7, 2, 1, 'drone'),
+      n(28, 2, 10, 2, 2, 'twin'),
+      n(29, 0, 12, 2, 1, 'drone'),
+      n(29, 2, 14, 2, 3, 'twin'),
+      n(30, 0, 15, 2, 1, 'heavy'),
+      n(30, 2, 17, 2, 2, 'heavy'),
+      // Extra Tier 5 melodic embellishments (diatonic)
+      n(1, 0, 7, 2, 5, 'drone'),
+      n(3, 0, 10, 2, 5, 'drone'),
+      n(5, 0, 7, 2, 5, 'drone'),
+      n(7, 0, 5, 2, 5, 'drone'),
+      n(11, 0, 10, 2, 5, 'drone'),
+      n(13, 0, 8, 2, 5, 'drone'),
+      n(15, 0, 12, 2, 5, 'drone'),
+      n(19, 0, 12, 2, 5, 'drone'),
+      n(23, 0, 14, 2, 5, 'drone'),
+      n(25, 0, 10, 2, 5, 'drone')
+    ]
   },
+
+  // TRACK 3: METRO HORN DROP (Warehouse Tech Anthem, i - i - iv - VII)
   {
-    bpm: 136,
-    codeName: '04 // METRO HORNS',
+    id: 3,
+    codeTag: 'METRO HORNS',
     titleKo: '메트로 웨어하우스 혼',
     titleEn: 'METRO HORN DROP',
     subgenre: 'techno',
-    subgenreLabel: 'WAREHOUSE TECH-HOUSE',
-    artistVibe: 'MAU P',
+    subgenreLabel: 'WAREHOUSE TECHNO',
+    artistVibe: 'MAU P // TAIKO',
     synthStyle: 'maup_stab',
     leadVoice: 'samurai_tech',
-    drumGroove: 'tech_house',
-    transitionId: 3,
+    drumGroove: 'broken_techno',
     bassMode: 'maup_glide',
-    swingMs: 9,
-    symmetryFolds: 8,
-    fmRatio: 2.0,
+    swingMs: 6,
+    chordDegrees: [0, 0, 5, 10],
+    bgStyle: 'saber_tunnel',
     primary: '#ff2a5f',
     secondary: '#00f0ff',
-    bgTop: '#04050a',
     bgBottom: '#100c20',
-    bgStyle: 'saber_tunnel',
-    rootMidi: 67, // G4
-    bassNotes: [31, 31, 31, 32, 31, 31, 34, 29, 31, 31, 38, 36, 34, 32, 31, 29],
-    chordRoots: [43, 44, 46, 41],
-    arpNotes: [55, 58, 62, 58, 56, 60, 63, 60, 58, 62, 65, 62, 53, 56, 60, 56],
-    cutoffBase: 1690
+    notes: [
+      // Bar 0 (0..7)
+      n(0, 0, 0, 2, 1, 'drone'),
+      n(1, 0, 3, 2, 1, 'drone'),
+      n(1, 2, 5, 2, 4, 'twin'),
+      n(2, 0, 7, 2, 1, 'drone'),
+      n(2, 2, 5, 2, 1, 'twin'),
+      n(3, 0, 3, 2, 1, 'heavy'),
+      n(4, 0, 0, 2, 1, 'drone'),
+      n(4, 2, 2, 2, 3, 'twin'),
+      n(5, 0, 3, 2, 1, 'drone'),
+      n(5, 2, 5, 2, 1, 'twin'),
+      n(6, 0, 7, 2, 1, 'heavy'),
+      n(6, 2, 10, 2, 5, 'twin'),
+      n(7, 2, 7, 2, 2, 'twin'),
+      // Bar 1 (8..15)
+      n(8, 0, 0, 2, 1, 'drone'),
+      n(8, 2, 3, 2, 1, 'twin'),
+      n(9, 0, 5, 2, 1, 'drone'),
+      n(9, 2, 7, 2, 4, 'twin'),
+      n(10, 0, 8, 2, 1, 'heavy'),
+      n(10, 2, 7, 2, 3, 'twin'),
+      n(11, 2, 10, 2, 1, 'twin'),
+      n(12, 0, 7, 2, 1, 'drone'),
+      n(12, 2, 5, 2, 4, 'twin'),
+      n(13, 0, 3, 2, 1, 'drone'),
+      n(13, 2, 2, 2, 1, 'twin'),
+      n(14, 0, 0, 2, 1, 'heavy'),
+      n(15, 2, 5, 2, 3, 'twin'),
+      // Drop Bar 2 (16..23) — iv chord
+      n(16, 0, 12, 2, 1, 'heavy'),
+      n(16, 2, 8, 2, 4, 'twin'),
+      n(17, 0, 10, 2, 1, 'heavy'),
+      n(17, 2, 12, 2, 5, 'twin'),
+      n(18, 0, 8, 2, 1, 'drone'),
+      n(18, 2, 12, 2, 1, 'twin'),
+      n(19, 2, 10, 2, 1, 'drone'),
+      n(20, 0, 15, 2, 1, 'heavy'),
+      n(20, 2, 14, 2, 4, 'twin'),
+      n(21, 0, 12, 2, 1, 'drone'),
+      n(21, 2, 10, 2, 1, 'twin'),
+      n(22, 0, 8, 2, 1, 'heavy'),
+      n(22, 2, 10, 2, 5, 'twin'),
+      n(23, 0, 12, 2, 1, 'twin'),
+      // Drop Bar 3a (24..27) — VII chord
+      n(24, 0, 10, 2, 1, 'drone'),
+      n(24, 2, 14, 2, 1, 'twin'),
+      n(25, 0, 12, 2, 1, 'drone'),
+      n(25, 2, 15, 2, 1, 'twin'),
+      n(26, 0, 14, 2, 1, 'heavy'),
+      n(26, 2, 12, 2, 3, 'twin'),
+      n(27, 0, 10, 2, 1, 'heavy'),
+      n(27, 2, 7, 2, 5, 'twin'),
+      // Pre-Drop Build (28..30)
+      n(28, 0, 5, 2, 1, 'drone'),
+      n(28, 2, 7, 2, 2, 'twin'),
+      n(29, 0, 10, 2, 1, 'drone'),
+      n(29, 2, 12, 2, 3, 'twin'),
+      n(30, 0, 15, 2, 1, 'heavy'),
+      n(30, 2, 14, 2, 2, 'heavy'),
+      // Extra Tier 5 melodic embellishments (diatonic)
+      n(3, 2, 5, 2, 5, 'twin'),
+      n(7, 0, 5, 2, 5, 'drone'),
+      n(11, 0, 8, 2, 5, 'drone'),
+      n(15, 0, 3, 2, 5, 'drone'),
+      n(19, 0, 12, 2, 5, 'drone')
+    ]
   },
+
+  // TRACK 4: SAMURAI PULSE (Driving 140 BPM Cyber-Koto Techno, i - iv - VI - v)
   {
-    bpm: 140,
-    codeName: '05 // RUMBLE',
-    titleKo: '럼블 브로큰 베이스라인',
-    titleEn: 'RUMBLE BASSLINE',
+    id: 4,
+    codeTag: 'SAMURAI PULSE',
+    titleKo: '사이버 사무라이 펄스',
+    titleEn: 'SAMURAI PULSE',
     subgenre: 'darkpsy',
-    subgenreLabel: 'BROKEN DUB TECHNO',
-    artistVibe: 'FRED AGAIN..',
+    subgenreLabel: 'CYBER TECHNO DRIVE',
+    artistVibe: 'SAMURAI // TECHNO',
     synthStyle: 'fred_euphoria',
-    leadVoice: 'euro_apple',
-    drumGroove: 'broken_techno',
-    transitionId: 4,
-    bassMode: 'fred_rumble',
-    swingMs: 6,
-    symmetryFolds: 8,
-    fmRatio: 2.5,
+    leadVoice: 'samurai_tech',
+    drumGroove: 'tech_house',
+    bassMode: 'fullon_gallop',
+    swingMs: 4,
+    chordDegrees: [0, 5, 8, 7],
+    bgStyle: 'minimal_laser_cage',
     primary: '#fde047',
     secondary: '#00f0ff',
-    bgTop: '#040508',
     bgBottom: '#141008',
-    bgStyle: 'minimal_laser_cage',
-    rootMidi: 65, // F4
-    bassNotes: [29, 29, 29, 32, 29, 29, 36, 27, 29, 32, 36, 34, 29, 27, 25, 27],
-    chordRoots: [41, 37, 44, 39],
-    arpNotes: [53, 60, 63, 60, 49, 56, 60, 56, 56, 63, 67, 63, 51, 58, 63, 58],
-    cutoffBase: 1820
+    notes: [
+      // Bar 0 (0..7)
+      n(0, 0, 0, 2, 1, 'drone'),
+      n(0, 3, 7, 1, 1, 'twin'),
+      n(1, 2, 10, 2, 1, 'twin'),
+      n(2, 0, 12, 2, 1, 'drone'),
+      n(2, 3, 10, 1, 1, 'twin'),
+      n(3, 0, 7, 2, 1, 'heavy'),
+      n(4, 0, 3, 2, 1, 'drone'),
+      n(4, 2, 5, 2, 4, 'twin'),
+      n(5, 2, 7, 2, 1, 'twin'),
+      n(6, 0, 10, 2, 1, 'heavy'),
+      n(6, 2, 7, 2, 3, 'twin'),
+      n(7, 0, 3, 2, 1, 'twin'),
+      // Bar 1 (8..15) — iv chord
+      n(8, 0, 5, 2, 1, 'drone'),
+      n(8, 3, 8, 1, 1, 'twin'),
+      n(9, 0, 12, 2, 1, 'heavy'),
+      n(9, 2, 10, 2, 4, 'twin'),
+      n(10, 2, 8, 2, 1, 'drone'),
+      n(11, 0, 7, 2, 1, 'drone'),
+      n(11, 3, 5, 1, 1, 'twin'),
+      n(12, 0, 8, 2, 1, 'heavy'),
+      n(12, 2, 10, 2, 5, 'twin'),
+      n(13, 2, 7, 2, 1, 'twin'),
+      n(14, 0, 5, 2, 1, 'heavy'),
+      n(14, 2, 3, 2, 3, 'twin'),
+      n(15, 2, 7, 2, 2, 'twin'),
+      // Drop Bar 2 (16..23) — VI chord lift
+      n(16, 0, 12, 2, 1, 'drone'),
+      n(16, 3, 10, 1, 1, 'twin'),
+      n(17, 0, 15, 2, 1, 'heavy'),
+      n(17, 2, 12, 2, 5, 'twin'),
+      n(18, 0, 12, 2, 1, 'drone'),
+      n(18, 3, 10, 1, 1, 'twin'),
+      n(19, 2, 8, 2, 1, 'drone'),
+      n(20, 0, 15, 2, 1, 'heavy'),
+      n(20, 2, 14, 2, 4, 'twin'),
+      n(21, 0, 12, 2, 1, 'drone'),
+      n(21, 2, 10, 2, 1, 'twin'),
+      n(22, 0, 8, 2, 1, 'drone'),
+      n(22, 3, 10, 1, 1, 'twin'),
+      n(23, 0, 12, 2, 1, 'heavy'),
+      // Drop Bar 3a (24..27) — v chord resolve
+      n(24, 0, 10, 2, 1, 'drone'),
+      n(24, 2, 12, 2, 1, 'twin'),
+      n(25, 0, 14, 2, 1, 'drone'),
+      n(25, 2, 12, 2, 1, 'twin'),
+      n(26, 0, 10, 2, 1, 'drone'),
+      n(26, 3, 7, 1, 1, 'twin'),
+      n(27, 0, 12, 2, 1, 'heavy'),
+      n(27, 2, 14, 2, 5, 'twin'),
+      // Pre-Drop Build (28..30)
+      n(28, 0, 7, 2, 1, 'drone'),
+      n(28, 2, 10, 2, 2, 'twin'),
+      n(29, 0, 12, 2, 1, 'drone'),
+      n(29, 2, 14, 2, 3, 'twin'),
+      n(30, 0, 15, 2, 1, 'heavy'),
+      n(30, 2, 12, 2, 2, 'heavy'),
+      // Extra Tier 5 melodic embellishments (diatonic)
+      n(1, 0, 8, 2, 5, 'drone'),
+      n(5, 0, 5, 2, 5, 'drone'),
+      n(10, 0, 10, 2, 5, 'drone'),
+      n(13, 0, 8, 2, 5, 'drone'),
+      n(19, 0, 10, 2, 5, 'drone')
+    ]
   },
+
+  // TRACK 5: PURPLE NOISE (Melodic Minimal Climax, i - iv - III - VII)
   {
-    bpm: 144,
-    codeName: '06 // PURPLE NOISE',
+    id: 5,
+    codeTag: 'PURPLE NOISE',
     titleKo: '퍼플 노이즈 클라이맥스',
     titleEn: 'PURPLE NOISE',
     subgenre: 'goa',
@@ -277,25 +611,82 @@ const STAGE_BLUEPRINTS: StageBlueprint[] = [
     synthStyle: 'boris_minimal',
     leadVoice: 'boris_pluck',
     drumGroove: 'minimal_tech',
-    transitionId: 5,
     bassMode: 'boris_minimal',
-    swingMs: 4,
-    symmetryFolds: 10,
-    fmRatio: 2.5,
+    swingMs: 2,
+    chordDegrees: [0, 5, 3, 10],
+    bgStyle: 'samurai_ecg',
     primary: '#00f0ff',
     secondary: '#ff2a5f',
-    bgTop: '#040508',
     bgBottom: '#081312',
-    bgStyle: 'samurai_ecg',
-    rootMidi: 64, // E4
-    bassNotes: [28, 40, 28, 28, 31, 40, 30, 28, 28, 40, 35, 28, 36, 40, 35, 31],
-    chordRoots: [40, 48, 43, 47],
-    arpNotes: [52, 59, 64, 59, 55, 62, 67, 62, 57, 64, 69, 64, 59, 66, 71, 66],
-    cutoffBase: 1940
+    notes: [
+      // Bar 0 (0..7)
+      n(0, 0, 0, 2, 1, 'drone'),
+      n(0, 2, 7, 2, 4, 'twin'),
+      n(1, 0, 3, 2, 1, 'drone'),
+      n(1, 2, 12, 2, 1, 'twin'),
+      n(2, 0, 7, 2, 1, 'drone'),
+      n(2, 2, 10, 2, 1, 'twin'),
+      n(3, 0, 12, 2, 1, 'heavy'),
+      n(4, 0, 8, 2, 1, 'drone'),
+      n(4, 2, 7, 2, 4, 'twin'),
+      n(5, 0, 7, 2, 1, 'drone'),
+      n(5, 2, 5, 2, 1, 'twin'),
+      n(6, 0, 3, 2, 1, 'heavy'),
+      n(6, 2, 5, 2, 5, 'twin'),
+      n(7, 2, 7, 2, 3, 'twin'),
+      // Bar 1 (8..15) — iv chord
+      n(8, 0, 5, 2, 1, 'drone'),
+      n(8, 3, 8, 1, 1, 'twin'),
+      n(9, 2, 12, 2, 1, 'drone'),
+      n(10, 0, 8, 2, 1, 'heavy'),
+      n(10, 2, 10, 2, 4, 'twin'),
+      n(11, 0, 12, 2, 1, 'twin'),
+      n(11, 2, 10, 2, 5, 'twin'),
+      n(12, 0, 8, 2, 1, 'drone'),
+      n(12, 2, 7, 2, 1, 'twin'),
+      n(13, 0, 5, 2, 1, 'drone'),
+      n(13, 2, 3, 2, 1, 'twin'),
+      n(14, 0, 2, 2, 1, 'heavy'),
+      n(14, 2, 5, 2, 5, 'twin'),
+      n(15, 2, 7, 2, 3, 'twin'),
+      // Drop Bar 2 (16..23) — III chord
+      n(16, 0, 12, 2, 1, 'drone'),
+      n(16, 2, 15, 2, 1, 'twin'),
+      n(17, 0, 14, 2, 1, 'heavy'),
+      n(17, 2, 12, 2, 4, 'twin'),
+      n(18, 2, 10, 2, 1, 'twin'),
+      n(19, 0, 7, 2, 1, 'drone'),
+      n(19, 2, 12, 2, 1, 'twin'),
+      n(20, 0, 14, 2, 1, 'drone'),
+      n(20, 2, 12, 2, 1, 'twin'),
+      n(21, 0, 10, 2, 1, 'drone'),
+      n(21, 2, 7, 2, 1, 'twin'),
+      n(22, 0, 15, 2, 1, 'heavy'),
+      n(22, 2, 12, 2, 5, 'twin'),
+      n(23, 0, 10, 2, 1, 'heavy'),
+      // Drop Bar 3a (24..27) — VII chord
+      n(24, 0, 10, 2, 1, 'drone'),
+      n(24, 2, 14, 2, 1, 'twin'),
+      n(25, 0, 12, 2, 1, 'drone'),
+      n(25, 2, 14, 2, 1, 'twin'),
+      n(26, 0, 15, 2, 1, 'drone'),
+      n(26, 2, 12, 2, 1, 'twin'),
+      n(27, 0, 19, 2, 1, 'heavy'),
+      n(27, 2, 15, 2, 5, 'twin'),
+      // Pre-Drop Build (28..30)
+      n(28, 0, 7, 2, 1, 'drone'),
+      n(28, 2, 10, 2, 2, 'twin'),
+      n(29, 0, 12, 2, 1, 'drone'),
+      n(29, 2, 15, 2, 3, 'twin'),
+      n(30, 0, 14, 2, 1, 'heavy'),
+      n(30, 2, 17, 2, 2, 'heavy')
+    ]
   },
+
+  // TRACK 6: TURN ON THE LIGHTS (Peak UK Rave Chorus, VI - VII - i - i)
   {
-    bpm: 148,
-    codeName: '07 // TURN ON LIGHTS',
+    id: 6,
+    codeTag: 'TURN ON LIGHTS',
     titleKo: '턴 온 더 라이츠 유포리아',
     titleEn: 'TURN ON THE LIGHTS',
     subgenre: 'fullon',
@@ -304,25 +695,84 @@ const STAGE_BLUEPRINTS: StageBlueprint[] = [
     synthStyle: 'fred_euphoria',
     leadVoice: 'fred_anthem',
     drumGroove: 'uk_garage_break',
-    transitionId: 6,
     bassMode: 'goa_octave',
-    swingMs: 6,
-    symmetryFolds: 10,
-    fmRatio: 2.5,
+    swingMs: 4,
+    chordDegrees: [8, 10, 0, 0],
+    bgStyle: 'monochrome_invert',
     primary: '#f8fafc',
     secondary: '#ff2a5f',
-    bgTop: '#040406',
     bgBottom: '#0b0b10',
-    bgStyle: 'monochrome_invert',
-    rootMidi: 63, // Eb4
-    bassNotes: [27, 27, 27, 30, 27, 27, 34, 25, 27, 30, 34, 32, 27, 25, 23, 25],
-    chordRoots: [39, 47, 46, 49],
-    arpNotes: [51, 58, 61, 58, 54, 61, 65, 61, 58, 65, 68, 65, 56, 63, 66, 63],
-    cutoffBase: 2050
+    notes: [
+      // Bar 0 (0..7) — VI chord
+      n(0, 0, 8, 2, 1, 'drone'),
+      n(0, 2, 12, 2, 5, 'twin'),
+      n(1, 0, 7, 2, 1, 'drone'),
+      n(1, 2, 10, 2, 1, 'twin'),
+      n(2, 0, 12, 2, 1, 'drone'),
+      n(2, 3, 10, 1, 1, 'twin'),
+      n(3, 0, 8, 2, 1, 'heavy'),
+      n(4, 0, 7, 2, 1, 'drone'),
+      n(4, 2, 8, 2, 5, 'twin'),
+      n(5, 0, 10, 2, 1, 'drone'),
+      n(5, 2, 12, 2, 5, 'twin'),
+      n(6, 0, 15, 2, 1, 'heavy'),
+      n(6, 2, 12, 2, 5, 'twin'),
+      n(7, 0, 10, 2, 1, 'twin'),
+      // Bar 1 (8..15) — VII chord
+      n(8, 0, 10, 2, 1, 'drone'),
+      n(8, 3, 14, 1, 1, 'twin'),
+      n(9, 2, 12, 2, 1, 'drone'),
+      n(10, 0, 10, 2, 1, 'drone'),
+      n(10, 2, 14, 2, 1, 'twin'),
+      n(11, 0, 15, 2, 1, 'heavy'),
+      n(11, 2, 14, 2, 5, 'twin'),
+      n(12, 0, 14, 2, 1, 'drone'),
+      n(12, 2, 12, 2, 5, 'twin'),
+      n(13, 0, 10, 2, 1, 'drone'),
+      n(13, 2, 7, 2, 1, 'twin'),
+      n(14, 0, 5, 2, 1, 'heavy'),
+      n(15, 0, 7, 2, 1, 'twin'),
+      n(15, 2, 10, 2, 3, 'twin'),
+      // Drop Bar 2 (16..23) — i chord explosion
+      n(16, 0, 12, 2, 1, 'drone'),
+      n(16, 2, 14, 2, 1, 'twin'),
+      n(17, 0, 15, 2, 1, 'drone'),
+      n(17, 2, 14, 2, 1, 'twin'),
+      n(18, 0, 12, 2, 1, 'heavy'),
+      n(18, 2, 10, 2, 5, 'twin'),
+      n(19, 0, 10, 2, 1, 'drone'),
+      n(19, 2, 12, 2, 1, 'twin'),
+      n(20, 0, 15, 2, 1, 'drone'),
+      n(20, 2, 14, 2, 5, 'twin'),
+      n(21, 0, 12, 2, 1, 'drone'),
+      n(21, 2, 10, 2, 1, 'twin'),
+      n(22, 0, 19, 2, 1, 'heavy'),
+      n(22, 2, 15, 2, 5, 'twin'),
+      n(23, 0, 15, 2, 1, 'drone'),
+      n(23, 2, 14, 2, 1, 'twin'),
+      // Drop Bar 3a (24..27) — i chord chorus peak
+      n(24, 0, 12, 2, 1, 'drone'),
+      n(24, 2, 15, 2, 1, 'twin'),
+      n(25, 0, 19, 2, 1, 'heavy'),
+      n(25, 2, 15, 2, 4, 'twin'),
+      n(26, 0, 15, 2, 1, 'drone'),
+      n(26, 2, 14, 2, 1, 'twin'),
+      n(27, 0, 12, 2, 1, 'heavy'),
+      n(27, 2, 10, 2, 5, 'twin'),
+      // Pre-Drop Build (28..30)
+      n(28, 0, 7, 2, 1, 'drone'),
+      n(28, 2, 10, 2, 1, 'twin'),
+      n(29, 0, 12, 2, 1, 'drone'),
+      n(29, 2, 15, 2, 1, 'twin'),
+      n(30, 0, 14, 2, 1, 'heavy'),
+      n(30, 2, 17, 2, 2, 'heavy')
+    ]
   },
+
+  // TRACK 7: BERLIN 303 ACID (Hypnotic 303 Minor Rave, i - i - VI - v)
   {
-    bpm: 152,
-    codeName: '08 // BERLIN 303',
+    id: 7,
+    codeTag: 'BERLIN 303',
     titleKo: '베를린 303 애시드 케이지',
     titleEn: 'BERLIN 303 ACID',
     subgenre: 'acid',
@@ -331,47 +781,120 @@ const STAGE_BLUEPRINTS: StageBlueprint[] = [
     synthStyle: 'acid_warehouse',
     leadVoice: 'acid_psy',
     drumGroove: 'hardgroove_acid',
-    transitionId: 7,
     bassMode: 'offbeat',
     swingMs: 0,
-    symmetryFolds: 12,
-    fmRatio: 3.0,
+    chordDegrees: [0, 0, 8, 7],
+    bgStyle: 'minimal_laser_cage',
     primary: '#fde047',
     secondary: '#00f0ff',
-    bgTop: '#040508',
     bgBottom: '#08141c',
-    bgStyle: 'minimal_laser_cage',
-    rootMidi: 69, // A4 Phrygian
-    bassNotes: [33, 45, 34, 33, 36, 45, 39, 33, 33, 45, 38, 33, 40, 39, 36, 34],
-    chordRoots: [45, 46, 51, 45],
-    arpNotes: [57, 64, 69, 64, 58, 65, 70, 65, 60, 67, 72, 67, 57, 64, 69, 64],
-    cutoffBase: 2180
-  },
+    notes: [
+      // Bar 0 (0..7)
+      n(0, 0, 0, 2, 1, 'drone'),
+      n(0, 3, 3, 1, 1, 'twin'),
+      n(1, 2, 5, 2, 1, 'drone'),
+      n(2, 0, 7, 2, 1, 'drone'),
+      n(2, 2, 5, 2, 1, 'twin'),
+      n(3, 0, 3, 2, 1, 'heavy'),
+      n(4, 0, 0, 2, 1, 'drone'),
+      n(4, 2, 7, 2, 1, 'twin'),
+      n(5, 0, 8, 2, 1, 'drone'),
+      n(5, 2, 7, 2, 1, 'twin'),
+      n(6, 0, 12, 2, 1, 'heavy'),
+      n(6, 2, 10, 2, 4, 'twin'),
+      n(7, 0, 10, 2, 1, 'twin'),
+      n(7, 2, 7, 2, 5, 'twin'),
+      // Bar 1 (8..15)
+      n(8, 0, 0, 2, 1, 'drone'),
+      n(8, 2, 3, 2, 1, 'twin'),
+      n(9, 0, 7, 2, 1, 'drone'),
+      n(9, 3, 8, 1, 1, 'twin'),
+      n(10, 2, 10, 2, 1, 'drone'),
+      n(11, 0, 12, 2, 1, 'heavy'),
+      n(11, 2, 10, 2, 4, 'twin'),
+      n(12, 0, 10, 2, 1, 'drone'),
+      n(12, 2, 8, 2, 1, 'twin'),
+      n(13, 0, 7, 2, 1, 'drone'),
+      n(13, 2, 3, 2, 1, 'twin'),
+      n(14, 0, 2, 2, 1, 'heavy'),
+      n(14, 2, 3, 2, 5, 'twin'),
+      n(15, 0, 0, 2, 1, 'drone'),
+      // Drop Bar 2 (16..23) — VI chord
+      n(16, 0, 12, 2, 1, 'drone'),
+      n(16, 2, 15, 2, 1, 'twin'),
+      n(17, 0, 14, 2, 1, 'drone'),
+      n(17, 2, 12, 2, 1, 'twin'),
+      n(18, 0, 12, 2, 1, 'drone'),
+      n(18, 2, 15, 2, 1, 'twin'),
+      n(19, 0, 19, 2, 1, 'heavy'),
+      n(19, 2, 15, 2, 4, 'twin'),
+      n(20, 0, 15, 2, 1, 'drone'),
+      n(20, 2, 14, 2, 1, 'twin'),
+      n(21, 0, 12, 2, 1, 'drone'),
+      n(21, 2, 10, 2, 1, 'twin'),
+      n(22, 0, 15, 2, 1, 'heavy'),
+      n(22, 2, 14, 2, 5, 'twin'),
+      n(23, 0, 12, 2, 1, 'drone'),
+      n(23, 2, 10, 2, 1, 'twin'),
+      // Drop Bar 3a (24..27) — v chord
+      n(24, 0, 12, 2, 1, 'drone'),
+      n(24, 2, 15, 2, 1, 'twin'),
+      n(25, 0, 19, 2, 1, 'heavy'),
+      n(25, 2, 15, 2, 4, 'twin'),
+      n(26, 0, 15, 2, 1, 'drone'),
+      n(26, 2, 14, 2, 1, 'twin'),
+      n(27, 0, 12, 2, 1, 'heavy'),
+      n(27, 2, 15, 2, 1, 'twin'),
+      // Pre-Drop Build (28..30)
+      n(28, 0, 7, 2, 1, 'drone'),
+      n(28, 2, 10, 2, 1, 'twin'),
+      n(29, 0, 12, 2, 1, 'drone'),
+      n(29, 2, 15, 2, 1, 'twin'),
+      n(30, 0, 14, 2, 1, 'heavy'),
+      n(30, 2, 17, 2, 5, 'heavy')
+    ]
+  }
+];
+
+interface StageMetaOverride {
+  bpm: number;
+  codeName: string;
+  titleKo: string;
+  titleEn: string;
+  subgenre?: PsySubgenre;
+  subgenreLabel?: string;
+  artistVibe?: string;
+  leadVoice?: SequencedLeadVoice;
+  drumGroove?: DrumGrooveStyle;
+  bassMode?: BassMode;
+  bgStyle?: BgStyle;
+  primary?: string;
+  secondary?: string;
+  cutoffBase: number;
+}
+
+const CURATED_STAGE_OVERRIDES: StageMetaOverride[] = [
+  { bpm: 124, codeName: '01 // MAU P BOUNCE', titleKo: '암스테르담 바운스', titleEn: 'MAU P BOUNCE', cutoffBase: 1420 },
+  { bpm: 128, codeName: '02 // BORIS MINIMAL', titleKo: '하이테크 미니멀 에코', titleEn: 'BORIS MINIMAL ECHO', cutoffBase: 1580 },
+  { bpm: 132, codeName: '03 // UK GARAGE', titleKo: '라이츠 유포리아', titleEn: 'FRED EUPHORIA', cutoffBase: 1640 },
+  { bpm: 136, codeName: '04 // METRO HORNS', titleKo: '메트로 웨어하우스 혼', titleEn: 'METRO HORN DROP', cutoffBase: 1700 },
+  { bpm: 140, codeName: '05 // SAMURAI PULSE', titleKo: '사이버 사무라이 펄스', titleEn: 'SAMURAI PULSE', cutoffBase: 1820 },
+  { bpm: 144, codeName: '06 // PURPLE NOISE', titleKo: '퍼플 노이즈 클라이맥스', titleEn: 'PURPLE NOISE', cutoffBase: 1940 },
+  { bpm: 148, codeName: '07 // TURN ON LIGHTS', titleKo: '턴 온 더 라이츠 유포리아', titleEn: 'TURN ON THE LIGHTS', cutoffBase: 2060 },
+  { bpm: 152, codeName: '08 // BERLIN 303', titleKo: '베를린 303 애시드 케이지', titleEn: 'BERLIN 303 ACID', cutoffBase: 2180 },
   {
     bpm: 156,
-    codeName: '09 // SAMURAI HYPER',
+    codeName: '09 // HYPER SAMURAI',
     titleKo: '사이버 카타나 156',
     titleEn: 'CYBER KATANA 156',
     subgenre: 'techno',
     subgenreLabel: 'CYBER TECH-HOUSE',
     artistVibe: 'MAU P // TAIKO',
-    synthStyle: 'psy_hybrid',
-    leadVoice: 'samurai_tech',
     drumGroove: 'broken_techno',
-    transitionId: 2,
     bassMode: 'fullon_gallop',
-    swingMs: 0,
-    symmetryFolds: 12,
-    fmRatio: 3.0,
+    bgStyle: 'saber_tunnel',
     primary: '#ff2a5f',
     secondary: '#00f0ff',
-    bgTop: '#040509',
-    bgBottom: '#140814',
-    bgStyle: 'saber_tunnel',
-    rootMidi: 71, // B4
-    bassNotes: [35, 35, 47, 35, 38, 47, 40, 35, 35, 47, 42, 35, 43, 47, 40, 38],
-    chordRoots: [47, 45, 43, 45],
-    arpNotes: [59, 62, 66, 62, 57, 61, 64, 61, 55, 59, 62, 59, 57, 61, 66, 61],
     cutoffBase: 2260
   },
   {
@@ -382,50 +905,28 @@ const STAGE_BLUEPRINTS: StageBlueprint[] = [
     subgenre: 'hitech',
     subgenreLabel: 'HYPER MINIMAL',
     artistVibe: 'BORIS x 4096',
-    synthStyle: 'boris_minimal',
     leadVoice: 'euro_apple',
     drumGroove: 'hardgroove_acid',
-    transitionId: 4,
     bassMode: 'goa_octave',
-    swingMs: 0,
-    symmetryFolds: 12,
-    fmRatio: 3.0,
+    bgStyle: 'motion_4096',
     primary: '#00f0ff',
     secondary: '#fde047',
-    bgTop: '#040508',
-    bgBottom: '#08141c',
-    bgStyle: 'motion_4096',
-    rootMidi: 68, // G#4
-    bassNotes: [32, 44, 33, 32, 36, 44, 37, 32, 32, 44, 39, 32, 40, 44, 39, 36],
-    chordRoots: [44, 45, 51, 44],
-    arpNotes: [56, 63, 66, 63, 57, 64, 68, 64, 60, 66, 71, 66, 56, 63, 68, 63],
     cutoffBase: 2360
   },
   {
     bpm: 168,
     codeName: '11 // ECLIPSE RAVE',
-    titleKo: '이클립스 브레이크 레이브',
-    titleEn: 'ECLIPSE BREAK RAVE',
+    titleKo: '이클립스 유포리아 168',
+    titleEn: 'ECLIPSE RAVE 168',
     subgenre: 'forest',
-    subgenreLabel: 'HYPER UK BREAK',
+    subgenreLabel: 'HYPER UK ANTHEM',
     artistVibe: 'FRED x PSY',
-    synthStyle: 'fred_euphoria',
     leadVoice: 'maup_brass',
     drumGroove: 'uk_garage_break',
-    transitionId: 6,
     bassMode: 'hitech_fm',
-    swingMs: 0,
-    symmetryFolds: 12,
-    fmRatio: 3.5,
+    bgStyle: 'minimal_laser_cage',
     primary: '#ff2a5f',
     secondary: '#f8fafc',
-    bgTop: '#040406',
-    bgBottom: '#140814',
-    bgStyle: 'minimal_laser_cage',
-    rootMidi: 61, // C#4
-    bassNotes: [25, 37, 27, 28, 31, 37, 32, 25, 25, 33, 36, 32, 31, 37, 28, 27],
-    chordRoots: [37, 39, 40, 44],
-    arpNotes: [49, 56, 61, 56, 50, 57, 62, 57, 52, 59, 64, 59, 49, 56, 61, 56],
     cutoffBase: 2480
   },
   {
@@ -436,76 +937,14 @@ const STAGE_BLUEPRINTS: StageBlueprint[] = [
     subgenre: 'hitech',
     subgenreLabel: 'HYPERSPACE SABER',
     artistVibe: 'CLUB ODYSSEY',
-    synthStyle: 'acid_warehouse',
     leadVoice: 'acid_psy',
     drumGroove: 'hardgroove_acid',
-    transitionId: 7,
     bassMode: 'hitech_fm',
-    swingMs: 0,
-    symmetryFolds: 12,
-    fmRatio: 3.5,
+    bgStyle: 'saber_tunnel',
     primary: '#fde047',
     secondary: '#ff2a5f',
-    bgTop: '#040508',
-    bgBottom: '#120816',
-    bgStyle: 'saber_tunnel',
-    rootMidi: 64, // E4
-    bassNotes: [28, 40, 29, 28, 31, 40, 34, 28, 28, 40, 33, 28, 35, 34, 31, 29],
-    chordRoots: [40, 41, 46, 40],
-    arpNotes: [52, 59, 64, 59, 53, 60, 65, 60, 55, 62, 67, 62, 52, 59, 64, 59],
     cutoffBase: 2580
   }
-];
-
-const INFINITE_PALETTES: Array<{ primary: string; secondary: string; bgTop: string; bgBottom: string }> = [
-  { primary: '#ff2a5f', secondary: '#00f0ff', bgTop: '#040508', bgBottom: '#0c0b16' },
-  { primary: '#00f0ff', secondary: '#fde047', bgTop: '#040508', bgBottom: '#08131a' },
-  { primary: '#f8fafc', secondary: '#ff2a5f', bgTop: '#040406', bgBottom: '#0d0b12' },
-  { primary: '#fde047', secondary: '#00f0ff', bgTop: '#040508', bgBottom: '#11100a' },
-  { primary: '#ff2a5f', secondary: '#f8fafc', bgTop: '#040508', bgBottom: '#140812' },
-  { primary: '#38bdf8', secondary: '#ff2a5f', bgTop: '#040508', bgBottom: '#08101c' }
-];
-
-const INFINITE_BG_STYLES: BgStyle[] = [
-  'samurai_ecg',
-  'monochrome_invert',
-  'saber_tunnel',
-  'motion_4096',
-  'minimal_laser_cage'
-];
-
-const INFINITE_GROOVES: DrumGrooveStyle[] = [
-  'tech_house',
-  'minimal_tech',
-  'uk_garage_break',
-  'broken_techno',
-  'hardgroove_acid'
-];
-
-const INFINITE_VOICES: SequencedLeadVoice[] = [
-  'maup_brass',
-  'boris_pluck',
-  'fred_anthem',
-  'samurai_tech',
-  'euro_apple',
-  'acid_psy'
-];
-
-const INFINITE_SYNTH_STYLES: ClubSynthStyle[] = [
-  'maup_stab',
-  'boris_minimal',
-  'fred_euphoria',
-  'acid_warehouse',
-  'psy_hybrid'
-];
-
-const INFINITE_BASS_MODES: BassMode[] = [
-  'maup_glide',
-  'boris_minimal',
-  'fred_rumble',
-  'fullon_gallop',
-  'goa_octave',
-  'hitech_fm'
 ];
 
 const INFINITE_SUBGENRES: Array<{ subgenre: PsySubgenre; label: string }> = [
@@ -516,447 +955,20 @@ const INFINITE_SUBGENRES: Array<{ subgenre: PsySubgenre; label: string }> = [
   { subgenre: 'forest', label: 'ACID ODYSSEY' }
 ];
 
-/**
- * 8 completely distinct 4-beat (Beats 28..31) Pre-Drop DJ Transition choreographies.
- * Beat 31 is ALWAYS silent Vacuum ([]).
- */
-function buildTransitionBeats(
-  transitionId: number,
-  rootOffset: number
-): BeatArrangement[] {
-  const t = ((transitionId % 8) + 8) % 8;
-  const r = rootOffset;
+const INFINITE_PALETTES: Array<{ primary: string; secondary: string; bgBottom: string }> = [
+  { primary: '#ff2a5f', secondary: '#00f0ff', bgBottom: '#0c0b16' },
+  { primary: '#00f0ff', secondary: '#fde047', bgBottom: '#08131a' },
+  { primary: '#f8fafc', secondary: '#ff2a5f', bgBottom: '#0d0b12' },
+  { primary: '#fde047', secondary: '#00f0ff', bgBottom: '#11100a' }
+];
 
-  if (t === 0) {
-    // 0: Mau P Bass-Kill Tresillo (28.0, 28.75, 29.5 -> 30.0 SLAM)
-    return [
-      { hits: [{ step: 0, kind: 'heavy', semitone: r }, { step: 3, kind: 'twin', semitone: r + 3 }] },
-      { hits: [{ step: 2, kind: 'drone', semitone: r + 5 }] },
-      { hits: [{ step: 0, kind: 'heavy', semitone: r + 7, holdSteps: 2 }] },
-      { hits: [] }
-    ];
-  }
-  if (t === 1) {
-    // 1: Fred again.. Chord-Chop Gate (steady 8ths opening filter)
-    return [
-      { hits: [{ step: 0, kind: 'drone', semitone: r }, { step: 2, kind: 'twin', semitone: r + 3 }] },
-      { hits: [{ step: 0, kind: 'drone', semitone: r + 5 }, { step: 2, kind: 'twin', semitone: r + 7 }] },
-      { hits: [{ step: 0, kind: 'heavy', semitone: r + 10, holdSteps: 2 }] },
-      { hits: [] }
-    ];
-  }
-  if (t === 2) {
-    // 2: Boris Rimshot Tresillo
-    return [
-      { hits: [{ step: 0, kind: 'drone', semitone: r }, { step: 3, kind: 'twin', semitone: r + 12 }] },
-      { hits: [{ step: 2, kind: 'twin', semitone: r + 7 }] },
-      { hits: [{ step: 0, kind: 'drone', semitone: r + 10 }, { step: 2, kind: 'heavy', semitone: r + 12 }] },
-      { hits: [] }
-    ];
-  }
-  if (t === 3) {
-    // 3: UK Breakbeat Snare Fill (28.0, 28.5, 29.5 -> 30.0+30.5 double slam!)
-    return [
-      { hits: [{ step: 0, kind: 'drone', semitone: r + 3 }, { step: 2, kind: 'twin', semitone: r + 5 }] },
-      { hits: [{ step: 2, kind: 'drone', semitone: r + 7 }] },
-      { hits: [{ step: 0, kind: 'heavy', semitone: r + 10 }, { step: 2, kind: 'heavy', semitone: r + 12 }] },
-      { hits: [] }
-    ];
-  }
-  if (t === 4) {
-    // 4: Sudden 2-Beat Blackout (beats 30 & 31 completely silent club tension!)
-    return [
-      { hits: [{ step: 0, kind: 'heavy', semitone: r + 7, holdSteps: 2 }] },
-      { hits: [{ step: 0, kind: 'heavy', semitone: r + 12, holdSteps: 2 }] },
-      { hits: [] },
-      { hits: [] }
-    ];
-  }
-  if (t === 5) {
-    // 5: 303 Acid Climb
-    return [
-      { hits: [{ step: 0, kind: 'drone', semitone: r + 1 }] },
-      { hits: [{ step: 0, kind: 'drone', semitone: r + 4 }, { step: 2, kind: 'twin', semitone: r + 7 }] },
-      { hits: [{ step: 0, kind: 'drone', semitone: r + 10 }, { step: 2, kind: 'heavy', semitone: r + 12 }] },
-      { hits: [] }
-    ];
-  }
-  if (t === 6) {
-    // 6: Half-Time Giant Stomps (dotted quarter spaced heavy slams!)
-    return [
-      { hits: [{ step: 0, kind: 'heavy', semitone: r, holdSteps: 3 }] },
-      { hits: [{ step: 2, kind: 'heavy', semitone: r + 7, holdSteps: 2 }] },
-      { hits: [{ step: 2, kind: 'heavy', semitone: r + 12, holdSteps: 2 }] },
-      { hits: [] }
-    ];
-  }
-  // 7: Mainstage Rave Crescendo
-  return [
-    { hits: [{ step: 0, kind: 'drone', semitone: r }, { step: 2, kind: 'twin', semitone: r + 3 }] },
-    { hits: [{ step: 0, kind: 'drone', semitone: r + 5 }, { step: 2, kind: 'twin', semitone: r + 7 }] },
-    { hits: [{ step: 0, kind: 'drone', semitone: r + 10 }, { step: 2, kind: 'heavy', semitone: r + 12 }] },
-    { hits: [] }
-  ];
-}
-
-function hit(step: 0 | 1 | 2 | 3, kind: EnemyKind, semitone: number, holdSteps?: number): ChartHitCell {
-  return holdSteps ? { step, kind, semitone, holdSteps } : { step, kind, semitone };
-}
-
-function ghost(step: 0 | 1 | 2 | 3, semitone: number, holdSteps?: number): GhostNoteCell {
-  return holdSteps ? { step, semitone, holdSteps } : { step, semitone };
-}
-
-/**
- * Generates the complete 32-beat (Bar 0 + Bar 1 + Hard Drop Climax 16..27 + Transition 28..31)
- * arrangement for any stage index, guaranteeing monotonic difficulty & zero static loops.
- */
-function buildStageBeats(
-  stageIdx: number,
-  transitionId: number,
-  drumGroove: DrumGrooveStyle
-): BeatArrangement[] {
-  const highBpm = stageIdx >= 9;
-  const beats: BeatArrangement[] = new Array<BeatArrangement>(32)
-    .fill(null as unknown as BeatArrangement)
-    .map(() => ({ hits: [] }));
-
-  // Build Beats 0..27 per calibrated tier + per-stage groove variation
-  if (stageIdx === 0) {
-    // Stage 0 (Tier 1, 124 BPM, Mau P Bounce): ~26 hits, spacious infectious tech-house pocket
-    // Bar 0 (0..7)
-    beats[0] = { hits: [hit(0, 'drone', 0, 2)], ghosts: [ghost(2, 7)] };
-    beats[2] = { hits: [hit(0, 'drone', 3, 2)] };
-    beats[3] = { hits: [hit(0, 'heavy', 7, 2)] };
-    beats[5] = { hits: [hit(2, 'twin', 10)] };
-    beats[6] = { hits: [hit(0, 'heavy', 7, 2)] };
-    // Bar 1 (8..15) Switch-up
-    beats[8] = { hits: [hit(0, 'drone', 0, 2)] };
-    beats[9] = { hits: [hit(0, 'drone', 3), hit(2, 'twin', 5)] };
-    beats[10] = { hits: [hit(0, 'heavy', 7, 2)], ghosts: [ghost(2, 3)] };
-    beats[13] = { hits: [hit(0, 'drone', 5, 2)] };
-    beats[14] = { hits: [hit(0, 'heavy', 0, 3)] };
-    // Drop (16..27) — Step up into infectious Mau P "Kung - Kung-Dak - BBANG!"
-    beats[16] = { hits: [hit(0, 'drone', 0, 2)], ghosts: [ghost(2, 12)] };
-    beats[17] = { hits: [hit(2, 'twin', 7)] };
-    beats[18] = { hits: [hit(0, 'heavy', 10, 2)] };
-    beats[20] = { hits: [hit(0, 'drone', 7), hit(2, 'twin', 10)] };
-    beats[21] = { hits: [hit(0, 'drone', 12, 2)] };
-    beats[22] = { hits: [hit(0, 'heavy', 7, 2)] };
-    beats[24] = { hits: [hit(0, 'drone', 0), hit(2, 'twin', 3)] };
-    beats[25] = { hits: [hit(0, 'drone', 5, 2)] };
-    beats[26] = { hits: [hit(0, 'heavy', 7, 2)] };
-  } else if (stageIdx === 1) {
-    // Stage 1 (Tier 1, 128 BPM, Boris Minimal): ~31 hits, minimal call-and-echo
-    beats[0] = { hits: [hit(0, 'drop', 0, 2)], ghosts: [ghost(2, 12)] };
-    beats[2] = { hits: [hit(0, 'drone', 3), hit(2, 'twin', 10)] };
-    beats[3] = { hits: [hit(0, 'heavy', 7, 2)] };
-    beats[4] = { hits: [hit(0, 'drone', 8, 2)] };
-    beats[6] = { hits: [hit(0, 'heavy', 2, 2)] };
-    // Bar 1
-    beats[8] = { hits: [hit(0, 'drone', 0), hit(2, 'twin', 12)] };
-    beats[9] = { hits: [hit(0, 'heavy', 7, 2)] };
-    beats[11] = { hits: [hit(2, 'twin', 10)] };
-    beats[12] = { hits: [hit(0, 'drone', 8, 2)] };
-    beats[13] = { hits: [hit(0, 'drone', 5), hit(2, 'twin', 3)] };
-    beats[14] = { hits: [hit(0, 'heavy', 0, 3)] };
-    // Drop (16..27)
-    beats[16] = { hits: [hit(0, 'drone', 12), hit(2, 'twin', 10)] };
-    beats[17] = { hits: [hit(0, 'drone', 7, 2)] };
-    beats[18] = { hits: [hit(0, 'heavy', 15, 2)] };
-    beats[20] = { hits: [hit(0, 'drone', 10), hit(2, 'twin', 12)] };
-    beats[21] = { hits: [hit(2, 'twin', 7)] };
-    beats[22] = { hits: [hit(0, 'drone', 8), hit(2, 'twin', 10)] };
-    beats[23] = { hits: [hit(0, 'heavy', 12, 2)] };
-    beats[24] = { hits: [hit(0, 'drone', 7, 2)] };
-    beats[25] = { hits: [hit(0, 'drone', 8), hit(2, 'twin', 10)] };
-    beats[26] = { hits: [hit(0, 'heavy', 12, 2)] };
-  } else if (stageIdx === 2) {
-    // Stage 2 (Tier 2, 132 BPM, Fred again.. UK Garage): ~34 hits, Tresillo 3-3-2 bounce
-    beats[0] = { hits: [hit(0, 'drop', 0), hit(3, 'twin', 7)] };
-    beats[1] = { hits: [hit(2, 'drone', 10)] };
-    beats[2] = { hits: [hit(0, 'heavy', 12, 2)] };
-    beats[4] = { hits: [hit(0, 'drone', 7, 2)] };
-    beats[5] = { hits: [hit(2, 'twin', 5)] };
-    beats[6] = { hits: [hit(0, 'heavy', 3, 2)] };
-    // Bar 1
-    beats[8] = { hits: [hit(0, 'drone', -2), hit(2, 'twin', 3)] };
-    beats[9] = { hits: [hit(2, 'twin', 7)] };
-    beats[10] = { hits: [hit(0, 'heavy', 10, 2)] };
-    beats[12] = { hits: [hit(0, 'drone', 12), hit(3, 'twin', 10)] };
-    beats[13] = { hits: [hit(2, 'drone', 7)] };
-    beats[14] = { hits: [hit(0, 'heavy', 3, 2)] };
-    // Drop (16..27)
-    beats[16] = { hits: [hit(0, 'drone', 12), hit(3, 'twin', 10)] };
-    beats[17] = { hits: [hit(2, 'drone', 7)] };
-    beats[18] = { hits: [hit(0, 'heavy', 15, 2)] };
-    beats[20] = { hits: [hit(0, 'drone', 10), hit(2, 'twin', 12)] };
-    beats[21] = { hits: [hit(0, 'drone', 14), hit(2, 'twin', 12)] };
-    beats[22] = { hits: [hit(0, 'heavy', 10, 2)] };
-    beats[24] = { hits: [hit(0, 'drone', 7), hit(3, 'twin', 10)] };
-    beats[25] = { hits: [hit(2, 'drone', 12)] };
-    beats[26] = { hits: [hit(0, 'heavy', 15, 2)] };
-    beats[27] = { hits: [hit(0, 'twin', 12)] };
-  } else if (stageIdx === 3) {
-    // Stage 3 (Tier 2, 136 BPM, Metro Horn Drop): ~37 hits, Twin Heavy Horn Slams + pickups
-    beats[0] = { hits: [hit(0, 'drop', 0, 2)] };
-    beats[1] = { hits: [hit(0, 'drone', 3, 2)] };
-    beats[2] = { hits: [hit(0, 'drone', 7), hit(2, 'twin', 5)] };
-    beats[3] = { hits: [hit(0, 'heavy', 3, 2)] };
-    beats[4] = { hits: [hit(0, 'drone', 0, 2)] };
-    beats[5] = { hits: [hit(0, 'drone', 1), hit(2, 'twin', 3)] };
-    beats[6] = { hits: [hit(0, 'heavy', 7, 2)] };
-    // Bar 1
-    beats[8] = { hits: [hit(0, 'drone', 0), hit(2, 'twin', 3)] };
-    beats[9] = { hits: [hit(0, 'drone', 5, 2)] };
-    beats[10] = { hits: [hit(0, 'heavy', 7, 2)] };
-    beats[11] = { hits: [hit(2, 'twin', 10)] };
-    beats[12] = { hits: [hit(0, 'drone', 7, 2)] };
-    beats[13] = { hits: [hit(0, 'drone', 5), hit(2, 'twin', 3)] };
-    beats[14] = { hits: [hit(0, 'heavy', 0, 2)] };
-    // Drop (16..27)
-    beats[16] = { hits: [hit(0, 'heavy', 12, 2)] };
-    beats[17] = { hits: [hit(0, 'heavy', 10, 2)] };
-    beats[18] = { hits: [hit(0, 'drone', 7), hit(2, 'twin', 12)] };
-    beats[19] = { hits: [hit(2, 'drone', 10)] };
-    beats[20] = { hits: [hit(0, 'heavy', 15, 2)] };
-    beats[21] = { hits: [hit(0, 'drone', 12), hit(2, 'twin', 10)] };
-    beats[22] = { hits: [hit(0, 'heavy', 7, 2)] };
-    beats[23] = { hits: [hit(0, 'twin', 10)] };
-    beats[24] = { hits: [hit(0, 'drone', 7), hit(2, 'twin', 10)] };
-    beats[25] = { hits: [hit(0, 'drone', 12), hit(2, 'twin', 15)] };
-    beats[26] = { hits: [hit(0, 'heavy', 12, 2)] };
-    beats[27] = { hits: [hit(0, 'heavy', 10, 2)] };
-  } else if (stageIdx === 4) {
-    // Stage 4 (Tier 3, 140 BPM, Rumble Bassline): ~40 hits, pickup gallops + Blackout
-    beats[0] = { hits: [hit(0, 'drop', 0), hit(3, 'twin', 7)] };
-    beats[1] = { hits: [hit(2, 'twin', 10)] };
-    beats[2] = { hits: [hit(0, 'drone', 12), hit(3, 'twin', 10)] };
-    beats[3] = { hits: [hit(0, 'heavy', 7, 2)] };
-    beats[4] = { hits: [hit(0, 'drone', 3, 2)] };
-    beats[5] = { hits: [hit(2, 'twin', 5)] };
-    beats[6] = { hits: [hit(0, 'heavy', 7, 2)] };
-    beats[7] = { hits: [hit(0, 'twin', 3)] };
-    // Bar 1
-    beats[8] = { hits: [hit(0, 'drone', 0), hit(3, 'twin', 3)] };
-    beats[9] = { hits: [hit(0, 'heavy', 7, 2)] };
-    beats[10] = { hits: [hit(2, 'drone', 10)] };
-    beats[11] = { hits: [hit(0, 'drone', 12), hit(3, 'twin', 10)] };
-    beats[12] = { hits: [hit(0, 'heavy', 7, 2)] };
-    beats[13] = { hits: [hit(2, 'twin', 5)] };
-    beats[14] = { hits: [hit(0, 'heavy', 3, 2)] };
-    // Drop (16..27)
-    beats[16] = { hits: [hit(0, 'drone', 12), hit(3, 'twin', 10)] };
-    beats[17] = { hits: [hit(0, 'heavy', 15, 2)] };
-    beats[18] = { hits: [hit(0, 'drone', 12), hit(3, 'twin', 10)] };
-    beats[19] = { hits: [hit(2, 'drone', 7)] };
-    beats[20] = { hits: [hit(0, 'heavy', 15, 2)] };
-    beats[21] = { hits: [hit(0, 'drone', 12), hit(2, 'twin', 10)] };
-    beats[22] = { hits: [hit(0, 'drone', 7), hit(3, 'twin', 10)] };
-    beats[23] = { hits: [hit(0, 'heavy', 12, 2)] };
-    beats[24] = { hits: [hit(0, 'drone', 10), hit(2, 'twin', 12)] };
-    beats[25] = { hits: [hit(0, 'drone', 15), hit(2, 'twin', 12)] };
-    beats[26] = { hits: [hit(0, 'drone', 10), hit(3, 'twin', 7)] };
-    beats[27] = { hits: [hit(0, 'heavy', 12, 2)] };
-  } else if (stageIdx === 5) {
-    // Stage 5 (Tier 3, 144 BPM, Purple Noise): ~44 hits, 3-hit club burst on climax!
-    beats[0] = { hits: [hit(0, 'drop', 0, 2)] };
-    beats[1] = { hits: [hit(0, 'drone', 3), hit(2, 'twin', 12)] };
-    beats[2] = { hits: [hit(0, 'drone', 7), hit(2, 'twin', 10)] };
-    beats[3] = { hits: [hit(0, 'heavy', 12, 2)] };
-    beats[4] = { hits: [hit(0, 'drone', 8, 2)] };
-    beats[5] = { hits: [hit(0, 'drone', 7), hit(2, 'twin', 5)] };
-    beats[6] = { hits: [hit(0, 'heavy', 3, 2)] };
-    // Bar 1
-    beats[8] = { hits: [hit(0, 'drone', 0), hit(3, 'twin', 2)] };
-    beats[9] = { hits: [hit(2, 'drone', 3)] };
-    beats[10] = { hits: [hit(0, 'heavy', 7, 2)] };
-    beats[11] = { hits: [hit(0, 'twin', 12)] };
-    beats[12] = { hits: [hit(0, 'drone', 10), hit(2, 'twin', 8)] };
-    beats[13] = { hits: [hit(0, 'drone', 7), hit(2, 'twin', 5)] };
-    beats[14] = { hits: [hit(0, 'heavy', 2, 2)] };
-    // Drop (16..27) with 3-hit 16th club burst on beat 16!
-    beats[16] = { hits: [hit(0, 'drone', 12), hit(1, 'twin', 14), hit(2, 'drone', 15)] };
-    beats[17] = { hits: [hit(0, 'heavy', 12, 2)] };
-    beats[18] = { hits: [hit(2, 'twin', 10)] };
-    beats[19] = { hits: [hit(0, 'drone', 7), hit(2, 'twin', 12)] };
-    beats[20] = { hits: [hit(0, 'drone', 14), hit(2, 'twin', 12)] };
-    beats[21] = { hits: [hit(0, 'drone', 10), hit(2, 'twin', 7)] };
-    beats[22] = { hits: [hit(0, 'heavy', 15, 2)] };
-    beats[23] = { hits: [hit(0, 'heavy', 12, 2)] };
-    beats[24] = { hits: [hit(0, 'drone', 7), hit(2, 'twin', 10)] };
-    beats[25] = { hits: [hit(0, 'drone', 12), hit(2, 'twin', 14)] };
-    beats[26] = { hits: [hit(0, 'drone', 15), hit(2, 'twin', 12)] };
-    beats[27] = { hits: [hit(0, 'heavy', 19, 2)] };
-  } else if (stageIdx === 6) {
-    // Stage 6 (Tier 4, 148 BPM, Turn On The Lights): ~48 hits, 5-hit UK rave runs
-    beats[0] = { hits: [hit(0, 'drop', 0, 2)] };
-    beats[1] = { hits: [hit(0, 'drone', 7), hit(2, 'twin', 10)] };
-    beats[2] = { hits: [hit(0, 'drone', 12), hit(3, 'twin', 10)] };
-    beats[3] = { hits: [hit(0, 'heavy', 7, 2)] };
-    beats[4] = { hits: [hit(0, 'drone', 5), hit(2, 'twin', 7)] };
-    beats[5] = { hits: [hit(0, 'drone', 10), hit(2, 'twin', 12)] };
-    beats[6] = { hits: [hit(0, 'heavy', 14, 2)] };
-    beats[7] = { hits: [hit(0, 'twin', 10)] };
-    // Bar 1
-    beats[8] = { hits: [hit(0, 'drone', 12), hit(3, 'twin', 10)] };
-    beats[9] = { hits: [hit(2, 'drone', 7)] };
-    beats[10] = { hits: [hit(0, 'drone', 10), hit(2, 'twin', 12)] };
-    beats[11] = { hits: [hit(0, 'heavy', 15, 2)] };
-    beats[12] = { hits: [hit(0, 'drone', 14), hit(2, 'twin', 12)] };
-    beats[13] = { hits: [hit(0, 'drone', 10), hit(2, 'twin', 7)] };
-    beats[14] = { hits: [hit(0, 'heavy', 5, 2)] };
-    beats[15] = { hits: [hit(0, 'twin', 7)] };
-    // Drop (16..27) — twin 5-hit rave runs
-    beats[16] = { hits: [hit(0, 'drone', 12), hit(2, 'twin', 14)] };
-    beats[17] = { hits: [hit(0, 'drone', 15), hit(2, 'twin', 14)] };
-    beats[18] = { hits: [hit(0, 'heavy', 12, 2)] };
-    beats[19] = { hits: [hit(0, 'drone', 10), hit(2, 'twin', 12)] };
-    beats[20] = { hits: [hit(0, 'drone', 15), hit(2, 'twin', 14)] };
-    beats[21] = { hits: [hit(0, 'drone', 12), hit(2, 'twin', 10)] };
-    beats[22] = { hits: [hit(0, 'heavy', 19, 2)] };
-    beats[23] = { hits: [hit(0, 'drone', 15), hit(2, 'twin', 14)] };
-    beats[24] = { hits: [hit(0, 'drone', 12), hit(1, 'twin', 14), hit(2, 'drone', 15)] };
-    beats[25] = { hits: [hit(0, 'heavy', 19, 2)] };
-    beats[26] = { hits: [hit(0, 'drone', 15), hit(2, 'twin', 14)] };
-    beats[27] = { hits: [hit(0, 'heavy', 12, 2)] };
-  } else if (stageIdx === 7) {
-    // Stage 7 (Tier 4, 152 BPM, Berlin 303 Acid): ~52 hits
-    beats[0] = { hits: [hit(0, 'drop', 0), hit(3, 'twin', 1)] };
-    beats[1] = { hits: [hit(2, 'drone', 4)] };
-    beats[2] = { hits: [hit(0, 'drone', 7), hit(2, 'twin', 5)] };
-    beats[3] = { hits: [hit(0, 'heavy', 4, 2)] };
-    beats[4] = { hits: [hit(0, 'drone', 0), hit(2, 'twin', 7)] };
-    beats[5] = { hits: [hit(0, 'drone', 8), hit(2, 'twin', 7)] };
-    beats[6] = { hits: [hit(0, 'heavy', 12, 2)] };
-    beats[7] = { hits: [hit(0, 'twin', 10)] };
-    // Bar 1
-    beats[8] = { hits: [hit(0, 'drone', 0), hit(2, 'twin', 4)] };
-    beats[9] = { hits: [hit(0, 'drone', 7), hit(3, 'twin', 8)] };
-    beats[10] = { hits: [hit(2, 'drone', 10)] };
-    beats[11] = { hits: [hit(0, 'heavy', 12, 2)] };
-    beats[12] = { hits: [hit(0, 'drone', 10), hit(2, 'twin', 8)] };
-    beats[13] = { hits: [hit(0, 'drone', 7), hit(2, 'twin', 4)] };
-    beats[14] = { hits: [hit(0, 'heavy', 1, 2)] };
-    beats[15] = { hits: [hit(0, 'drone', 0)] };
-    // Drop (16..27)
-    beats[16] = { hits: [hit(0, 'drone', 12), hit(2, 'twin', 13)] };
-    beats[17] = { hits: [hit(0, 'drone', 16), hit(2, 'twin', 13)] };
-    beats[18] = { hits: [hit(0, 'drone', 12), hit(2, 'twin', 15)] };
-    beats[19] = { hits: [hit(0, 'heavy', 19, 2)] };
-    beats[20] = { hits: [hit(0, 'drone', 16), hit(2, 'twin', 13)] };
-    beats[21] = { hits: [hit(0, 'drone', 12), hit(2, 'twin', 10)] };
-    beats[22] = { hits: [hit(0, 'heavy', 15, 2)] };
-    beats[23] = { hits: [hit(0, 'drone', 13), hit(2, 'twin', 12)] };
-    beats[24] = { hits: [hit(0, 'drone', 12), hit(2, 'twin', 16)] };
-    beats[25] = { hits: [hit(0, 'heavy', 19, 2)] };
-    beats[26] = { hits: [hit(0, 'drone', 16), hit(1, 'twin', 15), hit(2, 'drone', 13)] };
-    beats[27] = { hits: [hit(0, 'heavy', 12), hit(2, 'twin', 15)] };
-  } else {
-    // Stages 8..24+ (Tier 4 -> Tier 5): 54 -> 62+ hits with dynamic Drop & Groove mutations per stage!
-    const mut = (stageIdx * 3 + (drumGroove.length % 5)) % 6;
-    const scaleNotes = stageIdx % 2 === 0 ? [0, 3, 5, 7, 10, 12, 14, 15] : [0, 1, 4, 5, 7, 8, 10, 12];
-    const sn = (idx: number, oct = 0) => scaleNotes[((idx % scaleNotes.length) + scaleNotes.length) % scaleNotes.length] + oct;
-
-    // Bar 0 (0..7)
-    beats[0] = { hits: [hit(0, 'drop', sn(0)), hit(2, 'twin', sn(2))] };
-    beats[1] = { hits: [hit(0, 'drone', sn(3)), hit(3, 'twin', sn(1))] };
-    beats[2] = { hits: [hit(2, 'drone', sn(4))] };
-    beats[3] = { hits: [hit(0, 'heavy', sn(5))] };
-    beats[4] = { hits: [hit(0, 'drone', sn(2)), hit(2, 'twin', sn(4))] };
-    beats[5] = { hits: [hit(0, 'drone', sn(5)), hit(2, 'twin', sn(3))] };
-    beats[6] = { hits: [hit(0, 'heavy', sn(6))] };
-    beats[7] = { hits: mut % 2 === 0 ? [hit(0, 'drone', sn(4)), hit(2, 'twin', sn(2))] : [hit(2, 'twin', sn(5))] };
-
-    // Bar 1 (8..15) — contrasting phrase
-    beats[8] = { hits: [hit(0, 'drone', sn(1)), hit(2, 'twin', sn(5))] };
-    beats[9] = { hits: [hit(0, 'drone', sn(4)), hit(2, 'twin', sn(6))] };
-    beats[10] = { hits: [hit(0, 'heavy', sn(7))] };
-    beats[11] = { hits: [hit(0, 'drone', sn(5)), hit(3, 'twin', sn(3))] };
-    beats[12] = { hits: [hit(2, 'drone', sn(2))] };
-    beats[13] = { hits: [hit(0, 'drone', sn(4)), hit(2, 'twin', sn(5))] };
-    beats[14] = { hits: [hit(0, 'heavy', sn(7))] };
-    beats[15] = { hits: [hit(0, 'drone', sn(5)), hit(2, 'twin', sn(3))] };
-
-    // Drop (16..27) — full Tier 5 octave climax with evolving pattern mutations
-    beats[16] = {
-      hits:
-        !highBpm && mut < 3
-          ? [hit(0, 'drone', sn(0, 12)), hit(1, 'twin', sn(2, 12)), hit(2, 'drone', sn(4, 12))]
-          : [hit(0, 'drone', sn(0, 12)), hit(2, 'twin', sn(4, 12))]
-    };
-    beats[17] = { hits: [hit(0, 'drone', sn(5, 12)), hit(2, 'twin', sn(4, 12))] };
-    beats[18] = { hits: [hit(0, 'heavy', sn(7, 12))] };
-    beats[19] = { hits: [hit(0, 'drone', sn(4, 12)), hit(2, 'twin', sn(2, 12))] };
-    beats[20] = { hits: [hit(0, 'drone', sn(3, 12)), hit(2, 'twin', sn(5, 12))] };
-    beats[21] = { hits: [hit(0, 'drone', sn(6, 12)), hit(2, 'twin', sn(4, 12))] };
-    beats[22] = { hits: [hit(0, 'heavy', sn(7, 12)), hit(2, 'twin', sn(5, 12))] };
-    beats[23] = { hits: [hit(0, 'drone', sn(3, 12)), hit(2, 'twin', sn(2, 12))] };
-    beats[24] = { hits: [hit(0, 'drone', sn(1, 12)), hit(2, 'twin', sn(4, 12))] };
-    beats[25] = { hits: [hit(0, 'drone', sn(5, 12)), hit(2, 'twin', sn(6, 12))] };
-    beats[26] = { hits: [hit(0, 'heavy', sn(7, 12)), hit(2, 'twin', sn(5, 12))] };
-    beats[27] = {
-      hits:
-        stageIdx >= 10
-          ? [hit(0, 'drone', sn(4, 12)), hit(2, 'heavy', sn(7, 12))]
-          : [hit(0, 'heavy', sn(5, 12))]
-    };
-  }
-
-  // Beats 28..31: 8 Unique Pre-Drop DJ Transitions!
-  const transOctave = stageIdx >= 4 ? 12 : 0;
-  const trans = buildTransitionBeats(transitionId, transOctave);
-  beats[28] = trans[0];
-  beats[29] = trans[1];
-  beats[30] = trans[2];
-  beats[31] = trans[3];
-
-  return beats;
-}
-
-function compileLead128FromBeats(rootMidi: number, stageBeats: BeatArrangement[]): number[] {
-  const out = new Array<number>(128).fill(0);
-  const clamp = (midi: number) => Math.max(48, Math.min(84, midi));
-
-  for (let b = 0; b < 32; b++) {
-    const arr = stageBeats[b];
-    if (!arr) continue;
-
-    // 1) Write ghost shimmer notes first
-    if (arr.ghosts) {
-      for (const g of arr.ghosts) {
-        const idx = b * 4 + g.step;
-        if (idx < 124 && out[idx] === 0) {
-          out[idx] = clamp(rootMidi + g.semitone);
-          const len = g.holdSteps ?? 1;
-          for (let h = 1; h < len && idx + h < 124; h++) {
-            if (out[idx + h] === 0) out[idx + h] = -1;
-          }
-        }
-      }
-    }
-
-    // 2) Write chart hit notes cleanly (overwriting ties/rests so 100% chart-locked!)
-    for (const ev of arr.hits) {
-      const idx = b * 4 + ev.step;
-      if (idx < 124) {
-        out[idx] = clamp(rootMidi + ev.semitone);
-        const len = ev.holdSteps ?? 1;
-        for (let h = 1; h < len && idx + h < 124; h++) {
-          if (out[idx + h] <= 0) out[idx + h] = -1;
-        }
-      }
-    }
-  }
-
-  // Beat 31 (steps 124..127) ALWAYS Pre-Drop Vacuum
-  out[124] = 0;
-  out[125] = 0;
-  out[126] = 0;
-  out[127] = 0;
-
-  return out;
-}
+const INFINITE_BG_STYLES: BgStyle[] = [
+  'samurai_ecg',
+  'monochrome_invert',
+  'saber_tunnel',
+  'motion_4096',
+  'minimal_laser_cage'
+];
 
 function extractJamMelody16(leadNotes128: number[], fallbackRoot: number): number[] {
   const out: number[] = [];
@@ -974,6 +986,32 @@ function extractJamMelody16(leadNotes128: number[], fallbackRoot: number): numbe
   return out;
 }
 
+export function getBassMidiAtStep(
+  stage: StageThemeSpec,
+  localBeat: number,
+  stepInBeat: number
+): number {
+  const b = ((localBeat % BEATS_PER_STAGE) + BEATS_PER_STAGE) % BEATS_PER_STAGE;
+  const barIdx = Math.floor(b / 8) % 4;
+  const barSubRoot = wrapSubBassMidi(stage.chordRoots[barIdx]);
+  const s = ((stepInBeat % 4) + 4) % 4;
+
+  if (
+    s === 2 &&
+    (stage.bassMode === 'boris_minimal' ||
+      stage.bassMode === 'goa_octave' ||
+      stage.bassMode === 'fred_rumble' ||
+      stage.bassMode === 'hitech_fm') &&
+    b % 2 === 1
+  ) {
+    return barSubRoot + 12;
+  }
+  if (s === 3 && b % 4 === 3) {
+    return barSubRoot + 7;
+  }
+  return barSubRoot;
+}
+
 interface CachedStageData {
   spec: StageThemeSpec;
   spawnsByBeat: EnemySpawnSpec[][];
@@ -986,45 +1024,22 @@ function computeStageData(stageIndex: number): CachedStageData {
   const cached = stageCache.get(safeIdx);
   if (cached) return cached;
 
-  const extra = Math.max(0, safeIdx - (STAGE_BLUEPRINTS.length - 1));
-  const bp: StageBlueprint =
-    safeIdx < STAGE_BLUEPRINTS.length
-      ? STAGE_BLUEPRINTS[safeIdx]
+  const track = COMPOSED_TRACKS[safeIdx % COMPOSED_TRACKS.length];
+  const meta =
+    safeIdx < CURATED_STAGE_OVERRIDES.length
+      ? CURATED_STAGE_OVERRIDES[safeIdx]
       : {
-          bpm: Math.min(192, 172 + extra * 2),
+          bpm: Math.min(192, 172 + (safeIdx - (CURATED_STAGE_OVERRIDES.length - 1)) * 2),
           codeName: `${String(safeIdx + 1).padStart(2, '0')} // SECTOR ${safeIdx + 1}`,
           titleKo: `보이드 섹터 ${safeIdx + 1}`,
           titleEn: `VOID SECTOR ${safeIdx + 1}`,
           subgenre: INFINITE_SUBGENRES[safeIdx % INFINITE_SUBGENRES.length].subgenre,
           subgenreLabel: INFINITE_SUBGENRES[safeIdx % INFINITE_SUBGENRES.length].label,
           artistVibe: 'VOID ODYSSEY',
-          synthStyle: INFINITE_SYNTH_STYLES[safeIdx % INFINITE_SYNTH_STYLES.length],
-          leadVoice: INFINITE_VOICES[(safeIdx * 3) % INFINITE_VOICES.length],
-          drumGroove: INFINITE_GROOVES[(safeIdx * 2) % INFINITE_GROOVES.length],
-          transitionId: (safeIdx * 5) % 8,
-          bassMode: INFINITE_BASS_MODES[safeIdx % INFINITE_BASS_MODES.length],
-          swingMs: safeIdx % 2 === 0 ? 4 : 0,
-          symmetryFolds: [6, 8, 10, 12][safeIdx % 4],
-          fmRatio: [2.0, 2.5, 3.0, 3.5][safeIdx % 4],
+          bgStyle: INFINITE_BG_STYLES[safeIdx % INFINITE_BG_STYLES.length],
           primary: INFINITE_PALETTES[safeIdx % INFINITE_PALETTES.length].primary,
           secondary: INFINITE_PALETTES[safeIdx % INFINITE_PALETTES.length].secondary,
-          bgTop: INFINITE_PALETTES[safeIdx % INFINITE_PALETTES.length].bgTop,
-          bgBottom: INFINITE_PALETTES[safeIdx % INFINITE_PALETTES.length].bgBottom,
-          bgStyle: INFINITE_BG_STYLES[safeIdx % INFINITE_BG_STYLES.length],
-          rootMidi: 57 + ((safeIdx * 5) % 12),
-          bassNotes: [0, 12, 1, 0, 5, 12, 7, 0, 0, 12, 8, 0, 10, 12, 7, 3].map(
-            (iv) => 57 + ((safeIdx * 5) % 12) - 36 + iv
-          ),
-          chordRoots: [
-            57 + ((safeIdx * 5) % 12) - 24,
-            57 + ((safeIdx * 5) % 12) - 23,
-            57 + ((safeIdx * 5) % 12) - 19,
-            57 + ((safeIdx * 5) % 12) - 21
-          ],
-          arpNotes: [0, 3, 7, 12, 1, 5, 8, 13, 3, 7, 10, 15, 0, 5, 7, 12].map(
-            (iv) => 57 + ((safeIdx * 5) % 12) - 12 + iv
-          ),
-          cutoffBase: Math.min(2850, 2480 + extra * 35)
+          cutoffBase: Math.min(2850, 2580 + (safeIdx - 11) * 30)
         };
 
   const difficultyTier: 1 | 2 | 3 | 4 | 5 =
@@ -1032,76 +1047,134 @@ function computeStageData(stageIndex: number): CachedStageData {
   const leadBeats = Math.max(1.9, Number((2.65 - Math.min(15, safeIdx) * 0.055).toFixed(2)));
   const greatWindowMs = Math.max(108, Math.round(134 - Math.min(13, safeIdx) * 2));
 
-  const stageBeats = buildStageBeats(safeIdx, bp.transitionId, bp.drumGroove);
-  const leadNotes128 = compileLead128FromBeats(bp.rootMidi, stageBeats);
-  const bassMask16 = BASS_MASKS[bp.drumGroove];
+  // Camelot Wheel (V -> i cadence): root advances +5 semitones per stage (E -> A -> D -> G -> C -> F ...)
+  const rootPc = (4 + safeIdx * 5) % 12;
+  const rootMidi = rootPc >= 9 ? 48 + rootPc : 60 + rootPc; // 57..68 (A3..Ab4)
+  const scalePitchClasses = AEOLIAN_INTERVALS.map((iv) => (rootPc + iv) % 12);
 
+  const chordDegrees = track.chordDegrees;
+  const chordIsMajor: [boolean, boolean, boolean, boolean] = [
+    chordDegrees[0] === 3 || chordDegrees[0] === 8 || chordDegrees[0] === 10,
+    chordDegrees[1] === 3 || chordDegrees[1] === 8 || chordDegrees[1] === 10,
+    chordDegrees[2] === 3 || chordDegrees[2] === 8 || chordDegrees[2] === 10,
+    chordDegrees[3] === 3 || chordDegrees[3] === 8 || chordDegrees[3] === 10
+  ];
+  const chordRoots: [number, number, number, number] = [
+    wrapMidRoot(36 + ((rootPc + chordDegrees[0]) % 12)),
+    wrapMidRoot(36 + ((rootPc + chordDegrees[1]) % 12)),
+    wrapMidRoot(36 + ((rootPc + chordDegrees[2]) % 12)),
+    wrapMidRoot(36 + ((rootPc + chordDegrees[3]) % 12))
+  ];
+
+  // 100% diatonic 16-step bassNotes & arpNotes locked to chordRoots
+  const bassNotes: number[] = [];
+  const arpNotes: number[] = [];
+  for (let bar = 0; bar < 4; bar++) {
+    const sub = wrapSubBassMidi(chordRoots[bar]);
+    bassNotes.push(sub, sub, sub + 12, sub + 7);
+    const mid = wrapMelodicMidi(chordRoots[bar] + 12);
+    const third = chordIsMajor[bar] ? 4 : 3;
+    arpNotes.push(mid, wrapMelodicMidi(mid + third), wrapMelodicMidi(mid + 7), wrapMelodicMidi(mid + 12));
+  }
+
+  // Compile full continuous 128-step diatonic lead arrangement (every note in track plays musically!)
+  const leadNotes128 = new Array<number>(128).fill(0);
+  const spawnsByBeat: EnemySpawnSpec[][] = Array.from({ length: BEATS_PER_STAGE }, () => []);
+
+  const sortedNotes = [...track.notes].sort(
+    (a, b) => a.beat * 4 + a.step - (b.beat * 4 + b.step)
+  );
+
+  for (let i = 0; i < sortedNotes.length; i++) {
+    const note = sortedNotes[i];
+    if (note.beat < 0 || note.beat >= 31) continue;
+    if (!isDiatonicMinorInterval(note.semitone)) continue;
+
+    const idx = note.beat * 4 + note.step;
+    const midi = wrapMelodicMidi(rootMidi + note.semitone);
+    leadNotes128[idx] = midi;
+
+    for (let h = 1; h < note.holdSteps && idx + h < 124; h++) {
+      if (leadNotes128[idx + h] === 0) {
+        leadNotes128[idx + h] = -1;
+      }
+    }
+
+    // Populate playable targets progressively by difficultyTier
+    if (note.minTier <= difficultyTier) {
+      // Omit isolated step=1 16th taps on hyper-BPM (>=162) while keeping 0/2/3 groove crisp
+      const skipFast16th = meta.bpm >= 162 && note.step === 1 && note.minTier > 2;
+      if (!skipFast16th) {
+        const barIdx = Math.floor(note.beat / 8) % 4;
+        const offsetInBeat = (note.step * 0.25) as BeatSubdivision;
+        const list = spawnsByBeat[note.beat];
+        const kind: EnemyKind =
+          safeIdx >= 1 && note.beat === 0 && note.step === 0
+            ? 'drop'
+            : note.kind ?? 'drone';
+        let lane: -1 | 0 | 1 = 0;
+        if (kind !== 'heavy' && kind !== 'drop' && note.step !== 0) {
+          lane = note.step === 2 ? -1 : 1;
+          if (list.length > 0 && list[list.length - 1].lane === -1) lane = 1;
+        }
+        list.push({
+          offsetInBeat,
+          kind,
+          lane,
+          jamMidi: midi,
+          chordRoot: chordRoots[barIdx]
+        });
+      }
+    }
+  }
+
+  // Beat 31 (steps 124..127) ALWAYS Pre-Drop Vacuum
+  leadNotes128[124] = 0;
+  leadNotes128[125] = 0;
+  leadNotes128[126] = 0;
+  leadNotes128[127] = 0;
+  spawnsByBeat[31] = [];
+
+  const drumGroove = meta.drumGroove ?? track.drumGroove;
   const spec: StageThemeSpec = {
     index: safeIdx,
-    bpm: bp.bpm,
-    codeName: bp.codeName,
-    titleKo: bp.titleKo,
-    titleEn: bp.titleEn,
-    subgenre: bp.subgenre,
-    subgenreLabel: bp.subgenreLabel,
-    artistVibe: bp.artistVibe,
-    synthStyle: bp.synthStyle,
-    leadVoice: bp.leadVoice,
-    drumGroove: bp.drumGroove,
+    bpm: meta.bpm,
+    codeName: meta.codeName,
+    titleKo: meta.titleKo,
+    titleEn: meta.titleEn,
+    subgenre: meta.subgenre ?? track.subgenre,
+    subgenreLabel: meta.subgenreLabel ?? track.subgenreLabel,
+    artistVibe: meta.artistVibe ?? track.artistVibe,
+    synthStyle: track.synthStyle,
+    leadVoice: meta.leadVoice ?? track.leadVoice,
+    drumGroove,
     difficultyTier,
     leadBeats,
     greatWindowMs,
-    patternId: safeIdx % 6,
-    buildId: bp.transitionId % 6,
-    transitionId: bp.transitionId,
-    bassMode: bp.bassMode,
-    bassMask16,
-    swingMs: bp.swingMs,
-    symmetryFolds: bp.symmetryFolds,
-    fmRatio: bp.fmRatio,
-    primary: bp.primary,
-    secondary: bp.secondary,
-    bgTop: bp.bgTop,
-    bgBottom: bp.bgBottom,
-    bgStyle: bp.bgStyle,
-    bassNotes: bp.bassNotes,
-    chordRoots: bp.chordRoots,
+    patternId: track.id,
+    buildId: safeIdx % 6,
+    transitionId: safeIdx % 4,
+    bassMode: meta.bassMode ?? track.bassMode,
+    bassMask16: BASS_MASKS[drumGroove],
+    swingMs: meta.bpm >= 156 ? 0 : track.swingMs,
+    symmetryFolds: 6 + Math.min(6, Math.floor(safeIdx / 2) * 2),
+    fmRatio: [1.5, 2.0, 2.5, 3.0][Math.min(3, Math.floor(safeIdx / 3))],
+    primary: meta.primary ?? track.primary,
+    secondary: meta.secondary ?? track.secondary,
+    bgTop: '#040508',
+    bgBottom: track.bgBottom,
+    bgStyle: meta.bgStyle ?? track.bgStyle,
+    bassNotes,
+    chordRoots,
+    chordDegrees,
+    chordIsMajor,
+    scalePitchClasses,
     leadNotes128,
     leadNotes64: leadNotes128.slice(0, 64),
-    jamMelody: extractJamMelody16(leadNotes128, bp.rootMidi),
-    arpNotes: bp.arpNotes,
-    cutoffBase: bp.cutoffBase
+    jamMelody: extractJamMelody16(leadNotes128, rootMidi),
+    arpNotes,
+    cutoffBase: meta.cutoffBase
   };
-
-  const spawnsByBeat: EnemySpawnSpec[][] = [];
-  for (let b = 0; b < BEATS_PER_STAGE; b++) {
-    if (b === 31) {
-      spawnsByBeat.push([]);
-      continue;
-    }
-    const barIndex = Math.floor(b / 8);
-    const chordRoot = bp.chordRoots[barIndex];
-    const list: EnemySpawnSpec[] = [];
-    const hits = stageBeats[b]?.hits ?? [];
-    for (let i = 0; i < hits.length; i++) {
-      const h = hits[i];
-      const offsetInBeat = (h.step * 0.25) as BeatSubdivision;
-      const midi = Math.max(48, leadNotes128[b * 4 + h.step]);
-      let lane: -1 | 0 | 1 = 0;
-      if (h.kind !== 'heavy' && h.kind !== 'drop' && h.step !== 0) {
-        lane = h.step === 2 ? -1 : 1;
-        if (i > 0 && list[i - 1].lane === -1) lane = 1;
-      }
-      list.push({
-        offsetInBeat,
-        kind: h.kind,
-        lane,
-        jamMidi: midi,
-        chordRoot
-      });
-    }
-    spawnsByBeat.push(list);
-  }
 
   const data = { spec, spawnsByBeat };
   stageCache.set(safeIdx, data);
@@ -1113,8 +1186,7 @@ export function getStageSpec(stageIndex: number): StageThemeSpec {
 }
 
 /**
- * Reads the full 128-step (32-beat) arranged lead synth event at any 16th-note step,
- * 100% locked to every spawned target across Intro, Switch-up, Drop, and Transition!
+ * Reads the full 128-step (32-beat) arranged lead synth event at any 16th-note step.
  */
 export function getLeadNoteAtStep(
   stage: StageThemeSpec,

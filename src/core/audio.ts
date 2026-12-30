@@ -1,3 +1,4 @@
+import { CLUB_SAMPLE_URLS } from '../assets/audio/urls';
 export { VariableBpmClock } from './beatClock';
 
 export type HitSoundQuality = 'perfect' | 'great' | 'early' | 'miss' | 'fever';
@@ -68,6 +69,8 @@ export class StudioAudioEngine {
   private delayL: DelayNode | null = null;
   private delayR: DelayNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private clubBuffers: Partial<Record<keyof typeof CLUB_SAMPLE_URLS, AudioBuffer>> = {};
+  private samplesLoadingStarted = false;
   private lastLeadFreq = 220;
   private muted = false;
 
@@ -145,24 +148,24 @@ export class StudioAudioEngine {
       const convolver = this.ctx.createConvolver();
       convolver.buffer = irBuf;
       const reverbWet = this.ctx.createGain();
-      reverbWet.gain.value = 0.22;
+      reverbWet.gain.value = 0.16;
       this.fxInput.connect(convolver);
       convolver.connect(reverbWet);
       reverbWet.connect(this.sidechainBus);
 
-      // Stereo dotted-8th ping-pong delay
+      // Tight stereo 8th-note ping-pong delay (keeps bars harmonics crystal-clean)
       this.delayL = this.ctx.createDelay(1.0);
       this.delayR = this.ctx.createDelay(1.0);
-      this.delayL.delayTime.value = 0.357;
-      this.delayR.delayTime.value = 0.357;
+      this.delayL.delayTime.value = 0.242;
+      this.delayR.delayTime.value = 0.242;
 
       const fbFilter = this.ctx.createBiquadFilter();
       fbFilter.type = 'lowpass';
       fbFilter.frequency.value = 2000;
       const fbGain = this.ctx.createGain();
-      fbGain.gain.value = 0.32;
+      fbGain.gain.value = 0.2;
       const delayWet = this.ctx.createGain();
-      delayWet.gain.value = 0.28;
+      delayWet.gain.value = 0.16;
 
       this.fxInput.connect(this.delayL);
       this.delayL.connect(this.delayR);
@@ -172,11 +175,55 @@ export class StudioAudioEngine {
       this.connectPanned(this.ctx, this.delayL, delayWet, -0.72);
       this.connectPanned(this.ctx, this.delayR, delayWet, 0.72);
       delayWet.connect(this.sidechainBus);
+
+      this.loadClubSamples();
     }
 
     if (this.ctx.state === 'suspended') {
       await this.ctx.resume();
     }
+  }
+
+  private loadClubSamples(): void {
+    if (this.samplesLoadingStarted || !this.ctx || typeof fetch !== 'function') return;
+    this.samplesLoadingStarted = true;
+    const ctx = this.ctx;
+    (Object.keys(CLUB_SAMPLE_URLS) as Array<keyof typeof CLUB_SAMPLE_URLS>).forEach((key) => {
+      const url = CLUB_SAMPLE_URLS[key];
+      void fetch(url)
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.arrayBuffer();
+        })
+        .then((arr) => ctx.decodeAudioData(arr))
+        .then((decoded) => {
+          this.clubBuffers[key] = decoded;
+        })
+        .catch(() => {
+          // Safe procedural WebAudio fallback remains active
+        });
+    });
+  }
+
+  private playSampleBuffer(
+    key: keyof typeof CLUB_SAMPLE_URLS,
+    time: number,
+    dest: AudioNode,
+    gainVal: number,
+    rate = 1.0
+  ): boolean {
+    if (!this.ctx) return false;
+    const buf = this.clubBuffers[key];
+    if (!buf) return false;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(Math.max(0.5, Math.min(2.0, rate)), time);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(Math.max(0.01, Math.min(1.1, gainVal)), time);
+    src.connect(g);
+    g.connect(dest);
+    src.start(time);
+    return true;
   }
 
   get currentTime(): number {
@@ -254,7 +301,7 @@ export class StudioAudioEngine {
 
   setDelayTempo(bpm: number): void {
     if (!this.delayL || !this.delayR || !this.ctx) return;
-    const dSec = Math.min(0.42, Math.max(0.12, (60 / Math.max(60, bpm)) * 0.75));
+    const dSec = Math.min(0.36, Math.max(0.12, (60 / Math.max(60, bpm)) * 0.5));
     this.delayL.delayTime.setTargetAtTime(dSec, this.ctx.currentTime, 0.05);
     this.delayR.delayTime.setTargetAtTime(dSec, this.ctx.currentTime, 0.05);
   }
@@ -296,8 +343,21 @@ export class StudioAudioEngine {
 
   playHat(time: number, open = false, level = 0.24): void {
     const dest = this.getBackingDest();
-    if (!dest || !this.noiseBuffer) return;
+    if (!dest) return;
     const { ctx, out } = dest;
+
+    if (
+      this.playSampleBuffer(
+        open ? 'hatOpen' : 'hatClosed',
+        time,
+        out,
+        Math.min(0.45, level * 1.15),
+        1.0
+      )
+    ) {
+      return;
+    }
+    if (!this.noiseBuffer) return;
 
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
@@ -321,8 +381,13 @@ export class StudioAudioEngine {
 
   playClap(time: number, level = 0.34): void {
     const dest = this.getBackingDest();
-    if (!dest || !this.noiseBuffer) return;
+    if (!dest) return;
     const { ctx, out } = dest;
+
+    if (this.playSampleBuffer('clap909', time, out, Math.min(0.62, level * 1.12), 1.0)) {
+      return;
+    }
+    if (!this.noiseBuffer) return;
 
     const delays = [0, 0.011, 0.021];
     for (let i = 0; i < delays.length; i++) {
@@ -619,6 +684,18 @@ export class StudioAudioEngine {
 
     this.triggerSidechain(time, beatDurSec);
 
+    if (
+      this.playSampleBuffer(
+        'kick909',
+        time,
+        kick,
+        Math.min(1.04, 0.92 * punch),
+        Math.max(0.92, Math.min(1.08, 0.96 + punch * 0.04))
+      )
+    ) {
+      return;
+    }
+
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
@@ -875,6 +952,18 @@ export class StudioAudioEngine {
     const { ctx, kick } = dest;
 
     this.triggerSidechain(time, beatDurSec);
+
+    if (
+      this.playSampleBuffer(
+        'kick909',
+        time,
+        kick,
+        Math.min(1.0, 0.88 * punch),
+        Math.max(1.06, Math.min(1.22, 1.08 + punch * 0.05))
+      )
+    ) {
+      return;
+    }
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -1141,7 +1230,7 @@ export class StudioAudioEngine {
       lp.frequency.exponentialRampToValueAtTime(Math.max(200, 440), time + Math.min(safeDur, 0.25));
       routeFX(0.24);
 
-      for (const det of [0, 7]) {
+      for (const det of [-8, 0, 8]) {
         const osc = ctx.createOscillator();
         osc.type = 'sawtooth';
         osc.frequency.setValueAtTime(baseFreq, time);
@@ -1151,15 +1240,15 @@ export class StudioAudioEngine {
         osc.stop(time + safeDur + 0.02);
       }
       if (accent) {
-        const fifth = ctx.createOscillator();
-        const fifthG = ctx.createGain();
-        fifth.type = 'sawtooth';
-        fifth.frequency.setValueAtTime(midiToFreq(midiNote + 7), time);
-        fifthG.gain.setValueAtTime(0.24, time);
-        fifth.connect(fifthG);
-        fifthG.connect(hp);
-        fifth.start(time);
-        fifth.stop(time + safeDur + 0.02);
+        const subOct = ctx.createOscillator();
+        const subOctG = ctx.createGain();
+        subOct.type = 'sawtooth';
+        subOct.frequency.setValueAtTime(Math.max(40, baseFreq * 0.5), time);
+        subOctG.gain.setValueAtTime(0.24, time);
+        subOct.connect(subOctG);
+        subOctG.connect(hp);
+        subOct.start(time);
+        subOct.stop(time + safeDur + 0.02);
       }
       return;
     }
@@ -1243,9 +1332,15 @@ export class StudioAudioEngine {
   }
 
   /**
-   * Club backing chord stab routed through the DJ highpass filter + sidechain pump + spatial FX.
+   * Diatonic club backing chord stab routed through DJ highpass filter + sidechain pump + spatial FX.
    */
-  playClubChordStab(time: number, rootMidi: number, durSec = 0.16, level = 0.085): void {
+  playClubChordStab(
+    time: number,
+    rootMidi: number,
+    durSec = 0.16,
+    level = 0.085,
+    isMajor = false
+  ): void {
     const club = this.getClubDest();
     if (!club) return;
     const { ctx, backing, fx } = club;
@@ -1265,11 +1360,11 @@ export class StudioAudioEngine {
     filter.connect(g);
     g.connect(backing);
     const sendG = ctx.createGain();
-    sendG.gain.setValueAtTime(0.25, time);
+    sendG.gain.setValueAtTime(0.2, time);
     g.connect(sendG);
     sendG.connect(fx);
 
-    const intervals = [0, 3, 7, 10];
+    const intervals = isMajor ? [0, 4, 7, 12] : [0, 3, 7, 12];
     for (let i = 0; i < intervals.length; i++) {
       const osc = ctx.createOscillator();
       osc.type = i % 2 === 0 ? 'sawtooth' : 'triangle';
@@ -1631,6 +1726,10 @@ export class StudioAudioEngine {
     const club = this.getClubDest();
     if (!club) return;
     const { ctx, backing, fx } = club;
+    if (!ghost && this.playSampleBuffer('snareUk', time, backing, Math.min(0.58, level * 1.12), 1.0)) {
+      this.playSampleBuffer('snareUk', time, fx, Math.min(0.14, level * 0.25), 1.0);
+      return;
+    }
     const dur = ghost ? 0.048 : 0.115;
     const peak = ghost ? level * 0.48 : level;
 
@@ -1756,9 +1855,15 @@ export class StudioAudioEngine {
   }
 
   /**
-   * Warm sidechained Boris Brejcha / melodic techno minor-9th pad swell for Drops.
+   * Warm sidechained diatonic pad swell for Drops (minor or major triad + octave).
    */
-  playMinimalPadSwell(time: number, rootMidi: number, durSec: number, level = 0.075): void {
+  playMinimalPadSwell(
+    time: number,
+    rootMidi: number,
+    durSec: number,
+    level = 0.075,
+    isMajor = false
+  ): void {
     const club = this.getClubDest();
     if (!club) return;
     const { ctx, backing, fx } = club;
@@ -1782,11 +1887,12 @@ export class StudioAudioEngine {
     filter.connect(env);
     env.connect(backing);
     const sendG = ctx.createGain();
-    sendG.gain.setValueAtTime(0.42, time);
+    sendG.gain.setValueAtTime(0.32, time);
     env.connect(sendG);
     sendG.connect(fx);
 
-    for (const iv of [0, 3, 7, 14]) {
+    const intervals = isMajor ? [0, 4, 7, 12] : [0, 3, 7, 12];
+    for (const iv of intervals) {
       const osc = ctx.createOscillator();
       osc.type = iv === 0 ? 'triangle' : 'sawtooth';
       osc.frequency.setValueAtTime(midiToFreq(baseMidi + iv), time);

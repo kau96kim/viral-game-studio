@@ -2,7 +2,14 @@
 <html lang="ko">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="GAME STUDIO" />
+    <meta name="theme-color" content="#050816" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
     <title>VIRAL GAME STUDIO · Arcade Hub</title>
     <style>
       :root {
@@ -230,15 +237,25 @@
           <span class="brand-dot"></span>
           <span>VIRAL GAME STUDIO</span>
         </div>
-        <button id="btn-lang" class="btn-lang" type="button">EN</button>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+          <button
+            id="btn-install-pwa"
+            class="btn-lang"
+            type="button"
+            style="border-color: rgba(0, 245, 212, 0.45); color: var(--cyan)"
+          >
+            📲 앱 설치
+          </button>
+          <button id="btn-lang" class="btn-lang" type="button">EN</button>
+        </div>
       </nav>
 
       <header class="hero">
-        <div class="hero-tag" data-ko="HTML5 · ZERO-INSTALL ARCADE FACTORY" data-en="HTML5 · ZERO-INSTALL ARCADE FACTORY"></div>
+        <div class="hero-tag" data-ko="PHASER 3 · MATTER PHYSICS · iOS PWA APP" data-en="PHASER 3 · MATTER PHYSICS · iOS PWA APP"></div>
         <h1 data-ko="탭 한 번으로 터지는 바이럴 웹 게임 아케이드" data-en="Instant Viral Web Games Built to Scale"></h1>
         <p
-          data-ko="설치 없이 링크 공유만으로 바로 경쟁하는 초고속 HTML5 아케이드 스튜디오. 100% 프로시저럴 사운드, 화면 타격감 엔진, 1080x1350 결과 카드 공유, 도전장 URL, 보상형 부스트 수익화 모듈이 기본 탑재되어 있습니다."
-          data-en="Zero-install HTML5 arcade factory powered by procedural Web Audio, tactile hitstop/shake juice, 1080x1350 share cards, rival challenge links, and pluggable AdSense / Poki / CrazyGames monetization."
+          data-ko="설치 없이 아이폰·아이패드·PC 링크 클릭만으로 즉시 실행! Phaser 3 물리 엔진, 909 스튜디오 샘플 + Tone.js, 홈 화면 전체화면 앱(PWA), 1080x1350 결과 카드, 도전장 URL을 공유합니다."
+          data-en="Zero-install iPhone, iPad & Desktop HTML5 arcade powered by Phaser 3 + Matter.js physics, 909 studio audio samples + Tone.js, standalone PWA app mode, 1080x1350 share cards, and rival links."
         ></p>
       </header>
 
@@ -247,14 +264,14 @@
           <div>
             <div class="pill-row">
               <span class="chip">GAME #01</span>
-              <span class="chip">TECHNO RHYTHM</span>
+              <span class="chip">909 CLUB TECHNO</span>
               <span class="chip">124 - 192 BPM</span>
             </div>
             <h2 class="game-title">⚡ PULSE HERO</h2>
             <p
               class="game-desc"
-              data-ko="마우 피·보리스 브리차·프레드 어게인 스타일의 다이나믹 드럼 그루브! 스테이지마다 BPM·드랍·8가지 트랜지션과 중앙 콤보 도파민 이펙트가 계속 진화합니다."
-              data-en="Dynamic DJ grooves inspired by Mau P, Boris Brejcha & Fred again.. with escalating BPM, speed, drops, 8 unique transitions, and center combo VFX."
+              data-ko="909 클럽 샘플과 단조 화성으로 완벽히 어우러진 마우 피·보리스 브리차·프레드 어게인 스타일 테크노 리듬 액션! 스테이지마다 BPM·드랍 밀도가 진화합니다."
+              data-en="Unified diatonic club grooves with 909 drum samples inspired by Mau P, Boris Brejcha & Fred again.. with escalating BPM and center combo VFX."
             ></p>
           </div>
           <div>
@@ -288,13 +305,43 @@
             </div>
           </div>
         </article>
+
+        <article class="game-card" style="border-color: rgba(56, 189, 248, 0.5)">
+          <div>
+            <div class="pill-row">
+              <span class="chip">GAME #03</span>
+              <span class="chip">PHASER + MATTER PHYSICS</span>
+              <span class="chip">iPAD / iPHONE TOUCH</span>
+            </div>
+            <h2 class="game-title">🔮 NEON SLING MERGE</h2>
+            <p
+              class="game-desc"
+              data-ko="손가락으로 당겨 벽을 튕겨 쏘는 쫀득한 물리 연쇄 합체 게임! Phaser 3 + Matter.js 충돌 물리, Howler + Tone.js 하모닉 체인 효과음과 충격파 스킬로 SUPERNOVA를 완성하세요."
+              data-en="One-finger slingshot physics merge! Powered by Phaser 3 + Matter.js ricochets, Howler + Tone.js harmonic chain chords, and Pulse Shockwave skills toward LV.10 SUPERNOVA."
+            ></p>
+          </div>
+          <div>
+            <div class="stats-bar" id="stats-neon"></div>
+            <div class="actions" style="margin-top: 12px">
+              <a
+                href="./neon-merge/"
+                class="play-btn"
+                style="background: linear-gradient(90deg, #38bdf8, #fde047)"
+                data-ko="▶ 지금 플레이"
+                data-en="▶ PLAY NOW"
+                >▶ 지금 플레이</a
+              >
+              <button id="copy-neon" class="copy-btn" type="button" data-ko="링크 복사" data-en="Copy URL">링크 복사</button>
+            </div>
+          </div>
+        </article>
       </section>
 
       <section class="engine-strip">
-        <h3 data-ko="공통 바이럴 · 수익화 엔진 (src/core/)" data-en="Shared Viral & Monetization Engine (src/core/)"></h3>
+        <h3 data-ko="웹게임 공장 엔진 풀세트 장착 완료 (Phaser 3 · Matter.js · GSAP · Tone.js · Howler.js · PWA)" data-en="Full Web-Game Factory Stack Equipped (Phaser 3 · Matter.js · GSAP · Tone.js · Howler.js · PWA)"></h3>
         <p
-          data-ko="두 게임 모두 src/core/의 가변 BPM 비트 클락, 타격감·히트스톱 엔진, ?c= 도전장 URL 인코더, PNG 공유 카드 생성기, AdSense / Poki / CrazyGames 보상형 광고 어댑터를 공유합니다. 다음 3호·4호 게임도 1-2일 만에 찍어낼 수 있습니다."
-          data-en="Both games share src/core/ (variable-BPM beat clock, screen juice, ?c= rival URL encoder, PNG share card generator, and AdSense/Poki/CrazyGames rewarded ad adapter) so Game #3+ ships in 1-2 days."
+          data-ko="Node 22 LTS + Phaser 3 물리 엔진 + GSAP + Tone.js + Howler.js 스튜디오 샘플 뱅크 + 아이폰/아이패드 홈 화면 전체화면(PWA) 어댑터가 src/core/에 탑재되어 다음 바이럴 게임도 초고속으로 찍어낼 수 있습니다."
+          data-en="Powered by Node 22 LTS, Phaser 3 + Matter.js physics, GSAP, Tone.js, Howler.js studio samples, and iPhone/iPad standalone PWA support inside src/core/ for rapid viral game production."
         ></p>
       </section>
 

@@ -2,6 +2,7 @@ import { StudioAudioEngine, VariableBpmClock } from '../../core/audio';
 import { buildChallengeUrl, decodeChallengePayload, type ChallengePayload } from '../../core/challenge';
 import { getLang, onLangChange, t, toggleLang } from '../../core/i18n';
 import { ScreenJuice } from '../../core/juice';
+import { initMobileGameViewport } from '../../core/mobileApp';
 import { MonetizationManager } from '../../core/monetization';
 import { copyChallengeLink, shareOrDownloadCard } from '../../core/share';
 import { getGameStats, getStudioPrefs, recordGameResult, updateStudioPrefs } from '../../core/storage';
@@ -1299,6 +1300,12 @@ shareCardBtn.addEventListener('click', () => {
 });
 
 onLangChange(() => updateLanguageTexts());
+initMobileGameViewport({
+  canvas,
+  onFirstUnlock: () => {
+    void audio.unlock();
+  }
+});
 resizeCanvas();
 setOverlayVisibility();
 updateLanguageTexts();

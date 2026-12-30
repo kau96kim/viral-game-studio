@@ -1,6 +1,7 @@
 import gsap from 'gsap';
 import Phaser from 'phaser';
-import neonChamberBgUrl from '../../assets/sprites/neon-chamber-bg.png';
+import { CAT_PORTRAIT_URLS } from '../../assets/cats/urls';
+import catCafeBgUrl from '../../assets/sprites/cat-cafe-bg.png';
 import { buildChallengeUrl, decodeChallengePayload, type ChallengePayload } from '../../core/challenge';
 import { getLang, onLangChange, t, toggleLang } from '../../core/i18n';
 import { initMobileGameViewport } from '../../core/mobileApp';
@@ -18,11 +19,24 @@ import {
   updateDangerTimer
 } from './rules';
 
+declare global {
+  interface Window {
+    __MEOW_DEBUG__?: () => Array<{
+      tier: number;
+      x: number;
+      y: number;
+      r: number;
+      displayW: number;
+    }>;
+  }
+}
+
 type GamePhase = 'title' | 'playing' | 'revive_offer' | 'result';
 
 interface OrbEntity {
   bodyId: number;
-  sprite: Phaser.Physics.Matter.Image;
+  body: MatterJS.BodyType;
+  sprite: Phaser.GameObjects.Image;
   tier: number;
   radius: number;
   bornAtMs: number;
@@ -37,9 +51,9 @@ interface PendingMerge {
 const GAME_ID = 'neon-merge';
 const ARENA_W = 420;
 const ARENA_H = 680;
-const WALL_LEFT = 18;
-const WALL_RIGHT = ARENA_W - 18;
-const FLOOR_Y = ARENA_H - 18;
+const WALL_LEFT = 20;
+const WALL_RIGHT = ARENA_W - 20; // 400
+const FLOOR_Y = ARENA_H - 22; // 658
 const LAUNCHER_Y = 82;
 const DANGER_Y = 148;
 
@@ -53,6 +67,7 @@ const tierBadgeEl = document.getElementById('hud-tier-badge')!;
 const nextOrbDotEl = document.getElementById('next-orb-dot')!;
 const nextOrbLabelEl = document.getElementById('next-orb-label')!;
 const chainBannerEl = document.getElementById('chain-banner')!;
+const evoStripEl = document.getElementById('evo-strip')!;
 const odFillEl = document.getElementById('od-fill')!;
 const odPctEl = document.getElementById('od-pct')!;
 const shockwaveBtn = document.getElementById('btn-shockwave') as HTMLButtonElement;
@@ -82,10 +97,9 @@ const titleAdSlot = document.getElementById('title-ad-slot')!;
 const resultAdSlot = document.getElementById('result-ad-slot')!;
 
 let phase: GamePhase = 'title';
-let activeScene: NeonMergeScene | null = null;
+let activeScene: MeowMergeScene | null = null;
 
 let score = 0;
-let displayedScore = 0;
 let maxTierReached = 1;
 let mergeCount = 0;
 let bestChain = 1;
@@ -108,27 +122,35 @@ function setOverlayVisibility(): void {
   resultOverlay.hidden = phase !== 'result';
 }
 
+function renderEvolutionStrip(): void {
+  if (!evoStripEl) return;
+  let html = '';
+  for (let i = 0; i < ORB_TIERS.length; i++) {
+    const spec = ORB_TIERS[i];
+    const unlocked = spec.tier <= maxTierReached;
+    const cls = unlocked ? 'evo-dot unlocked' : 'evo-dot';
+    html += `<span class="${cls}" title="LV.${spec.tier} ${spec.nameKo}" style="border-color:${spec.colorCss};background-image:url('${CAT_PORTRAIT_URLS[i]}')"><i>${spec.tier}</i></span>`;
+  }
+  evoStripEl.innerHTML = html;
+}
+
 function updateScoreDisplay(): void {
-  const animObj = { val: displayedScore };
-  gsap.killTweensOf(animObj);
   scoreEl.textContent = Math.floor(score).toLocaleString('en-US');
-  displayedScore = score;
   gsap.fromTo(scoreEl, { scale: 1.18 }, { scale: 1, duration: 0.22, ease: 'back.out(2)' });
 }
 
 function updateHud(currentTier: number, nextTier: number): void {
   scoreEl.textContent = Math.floor(score).toLocaleString('en-US');
   const peakSpec = getOrbSpec(maxTierReached);
-  tierBadgeEl.textContent = `PEAK: LV.${peakSpec.tier} ${peakSpec.name}`;
-  tierBadgeEl.style.color = peakSpec.colorCss;
-  tierBadgeEl.style.borderColor = `${peakSpec.colorCss}88`;
+  const lang = getLang();
+  tierBadgeEl.textContent = `LV.${peakSpec.tier} ${lang === 'ko' ? peakSpec.nameKo : peakSpec.name}`;
+  tierBadgeEl.style.borderColor = peakSpec.colorCss;
 
   const nextSpec = getOrbSpec(nextTier);
-  nextOrbDotEl.textContent = String(nextSpec.tier);
-  nextOrbDotEl.style.background = `radial-gradient(circle at 32% 30%, ${nextSpec.coreCss}, ${nextSpec.colorCss})`;
-  nextOrbDotEl.style.boxShadow = `0 0 14px ${nextSpec.colorCss}`;
-  nextOrbLabelEl.textContent = nextSpec.name;
-  nextOrbLabelEl.style.color = nextSpec.colorCss;
+  nextOrbDotEl.style.backgroundImage = `url('${CAT_PORTRAIT_URLS[nextSpec.tier - 1]}')`;
+  nextOrbDotEl.style.borderColor = nextSpec.colorCss;
+  nextOrbDotEl.style.boxShadow = `0 2px 10px ${nextSpec.colorCss}88`;
+  nextOrbLabelEl.textContent = lang === 'ko' ? nextSpec.nameKo : nextSpec.name;
 
   const pct = Math.max(0, Math.min(100, Math.round(overdriveCharge)));
   odFillEl.style.width = `${pct}%`;
@@ -149,15 +171,21 @@ function updateHud(currentTier: number, nextTier: number): void {
             `TARGET ${rivalChallenge.s.toLocaleString('en-US')} (${rivalChallenge.r})`
           );
   }
+
+  renderEvolutionStrip();
   void currentTier;
 }
 
-function triggerChainBanner(chain: number, tierName: string): void {
-  if (chain < 2 && tierName !== 'SUPERNOVA') return;
+function triggerChainBanner(chain: number, tier: number): void {
+  const spec = getOrbSpec(tier);
+  const label = getLang() === 'ko' ? spec.nameKo : spec.name;
+  if (chain < 2 && tier < 7) return;
   chainBannerEl.textContent =
-    tierName === 'SUPERNOVA'
-      ? '✨ LV.10 SUPERNOVA! ✨'
-      : `⚡ CHAIN x${chain} · ${tierName}!`;
+    tier >= MAX_ORB_TIER
+      ? `👑 ${label} 완성!! ✨`
+      : chain >= 2
+        ? `🐾 ${chain}연쇄 머지! ${label}`
+        : `🎀 ${label} 등장!`;
   gsap.killTweensOf(chainBannerEl);
   gsap.fromTo(
     chainBannerEl,
@@ -169,7 +197,7 @@ function triggerChainBanner(chain: number, tierName: string): void {
       duration: 0.2,
       ease: 'back.out(2.2)',
       onComplete: () => {
-        gsap.to(chainBannerEl, { opacity: 0, scale: 0.92, delay: 0.75, duration: 0.28 });
+        gsap.to(chainBannerEl, { opacity: 0, scale: 0.92, delay: 0.8, duration: 0.28 });
       }
     }
   );
@@ -189,10 +217,10 @@ function updateLanguageTexts(): void {
   titleBestEl.textContent =
     stats.bestScore > 0
       ? t(
-          `내 최고 기록: ${stats.bestScore.toLocaleString('en-US')} (${stats.lastRank})`,
+          `내 최고 기록: ${stats.bestScore.toLocaleString('en-US')}점 (${stats.lastRank})`,
           `BEST SCORE: ${stats.bestScore.toLocaleString('en-US')} (${stats.lastRank})`
         )
-      : t('첫 샷을 날려 SUPERNOVA를 완성해보세요!', 'Take your first slingshot toward SUPERNOVA!');
+      : t('첫 냥이를 쏘아 우주 퀸냥을 만들어보세요!', 'Launch kittens to unlock LV.10 GALAXY QUEEN!');
 
   if (rivalChallenge) {
     titleRivalBanner.hidden = false;
@@ -204,6 +232,7 @@ function updateLanguageTexts(): void {
 
   monetization.renderMenuBannerSlot(titleAdSlot, lang);
   monetization.renderMenuBannerSlot(resultAdSlot, lang);
+  renderEvolutionStrip();
 }
 
 function finalizeRunResult(): void {
@@ -226,12 +255,13 @@ function finalizeRunResult(): void {
   document.getElementById('res-score')!.textContent = Math.floor(score).toLocaleString('en-US');
 
   const peakSpec = getOrbSpec(maxTierReached);
+  const peakName = lang === 'ko' ? peakSpec.nameKo : peakSpec.name;
   const resStatsEl = document.getElementById('res-stats')!;
   resStatsEl.innerHTML = `
-    <div class="stat-pill"><span>${lang === 'ko' ? '최고 코어' : 'PEAK CORE'}</span><strong>LV.${peakSpec.tier} ${peakSpec.name}</strong></div>
+    <div class="stat-pill"><span>${lang === 'ko' ? '최고 고양이' : 'PEAK CAT'}</span><strong>LV.${peakSpec.tier} ${peakName}</strong></div>
     <div class="stat-pill"><span>${lang === 'ko' ? '최대 연쇄' : 'BEST CHAIN'}</span><strong>x${bestChain}</strong></div>
     <div class="stat-pill"><span>${lang === 'ko' ? '총 합체' : 'MERGES'}</span><strong>${mergeCount}</strong></div>
-    <div class="stat-pill"><span>${lang === 'ko' ? '오버드라이브' : 'CHARGED'}</span><strong>${Math.round(overdriveCharge)}%</strong></div>
+    <div class="stat-pill"><span>${lang === 'ko' ? '냥파워 게이지' : 'PAW POWER'}</span><strong>${Math.round(overdriveCharge)}%</strong></div>
   `;
   updateLanguageTexts();
 }
@@ -247,7 +277,7 @@ function triggerChamberOverflow(): void {
   }
 }
 
-class NeonMergeScene extends Phaser.Scene {
+class MeowMergeScene extends Phaser.Scene {
   private orbsByBodyId = new Map<number, OrbEntity>();
   private queuedMergeBodyIds = new Set<number>();
   private pendingMerges: PendingMerge[] = [];
@@ -270,23 +300,33 @@ class NeonMergeScene extends Phaser.Scene {
   private lastBounceAtMs = 0;
 
   constructor() {
-    super({ key: 'NeonMergeScene' });
+    super({ key: 'MeowMergeScene' });
   }
 
   preload(): void {
-    this.load.image('chamber-bg', neonChamberBgUrl);
+    this.load.image('cafe-bg', catCafeBgUrl);
+    for (let i = 0; i < CAT_PORTRAIT_URLS.length; i++) {
+      this.load.image(`cat_raw_${i + 1}`, CAT_PORTRAIT_URLS[i]);
+    }
   }
 
   create(): void {
-    // AI-generated cosmic reactor backdrop
-    if (this.textures.exists('chamber-bg')) {
-      const bg = this.add.image(ARENA_W * 0.5, ARENA_H * 0.5, 'chamber-bg');
+    if (this.textures.exists('cafe-bg')) {
+      const bg = this.add.image(ARENA_W * 0.5, ARENA_H * 0.5, 'cafe-bg');
       bg.setDisplaySize(ARENA_W, ARENA_H);
-      bg.setAlpha(0.76);
       bg.setDepth(0);
     }
 
-    // Crisp 2x Retina Neon Orb textures for all 10 tiers
+    // Expose physics debug snapshot for automated non-overlap verification
+    window.__MEOW_DEBUG__ = () =>
+      Array.from(this.orbsByBodyId.values()).map((o) => ({
+        tier: o.tier,
+        x: o.body.position.x,
+        y: o.body.position.y,
+        r: o.radius,
+        displayW: o.sprite.displayWidth
+      }));
+
     this.buildOrbTextures();
     this.buildChamberVisuals();
     this.setupMatterBoundsAndCollisions();
@@ -295,19 +335,17 @@ class NeonMergeScene extends Phaser.Scene {
     this.dangerLineGraphics = this.add.graphics().setDepth(5);
 
     this.mergeEmitter = this.add.particles(0, 0, 'spark_dot', {
-      speed: { min: 70, max: 280 },
-      scale: { start: 0.9, end: 0 },
+      speed: { min: 65, max: 260 },
+      scale: { start: 0.95, end: 0 },
       alpha: { start: 1, end: 0 },
-      lifespan: 440,
-      blendMode: 'ADD',
+      lifespan: 450,
       emitting: false
     });
     this.mergeEmitter.setDepth(9);
 
-    this.previewOrb = this.add.image(this.launcherX, LAUNCHER_Y, 'orb_1').setDepth(7);
+    this.previewOrb = this.add.image(this.launcherX, LAUNCHER_Y, 'cat_orb_1').setDepth(7);
     this.resetMatchState(false);
 
-    // One-finger touch/drag aiming & slingshot release
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       void sampleBank.unlock();
       if (phase !== 'playing' || this.reloadCooldownMs > 0) return;
@@ -329,102 +367,149 @@ class NeonMergeScene extends Phaser.Scene {
   }
 
   private buildOrbTextures(): void {
-    // Soft glow particle texture
     if (!this.textures.exists('spark_dot')) {
-      const pTex = this.textures.createCanvas('spark_dot', 24, 24);
+      const pTex = this.textures.createCanvas('spark_dot', 26, 26);
       if (pTex) {
         const pCtx = pTex.getContext();
-        const g = pCtx.createRadialGradient(12, 12, 1, 12, 12, 12);
+        const g = pCtx.createRadialGradient(13, 13, 1, 13, 13, 13);
         g.addColorStop(0, '#ffffff');
-        g.addColorStop(0.5, 'rgba(0, 240, 255, 0.7)');
-        g.addColorStop(1, 'rgba(0, 240, 255, 0)');
+        g.addColorStop(0.55, 'rgba(255, 138, 184, 0.85)');
+        g.addColorStop(1, 'rgba(255, 138, 184, 0)');
         pCtx.fillStyle = g;
-        pCtx.fillRect(0, 0, 24, 24);
+        pCtx.fillRect(0, 0, 26, 26);
         pTex.refresh();
       }
     }
 
     for (const spec of ORB_TIERS) {
-      const key = `orb_${spec.tier}`;
+      const key = `cat_orb_${spec.tier}`;
       if (this.textures.exists(key)) continue;
-      const size = Math.ceil(spec.radius * 4); // 2x supersampled canvas for Retina displays
+
+      // Zero outer transparent padding: full 2x canvas edge = exact spec.radius
+      const size = Math.ceil(spec.radius * 4);
       const tex = this.textures.createCanvas(key, size, size);
       if (!tex) continue;
       const c = tex.getContext();
       const cx = size * 0.5;
       const cy = size * 0.5;
-      const r = spec.radius * 2 - 4;
+      const outerR = spec.radius * 2;
 
-      // Ambient outer bloom
-      const glow = c.createRadialGradient(cx, cy, r * 0.45, cx, cy, r * 1.02);
-      glow.addColorStop(0, `${spec.colorCss}55`);
-      glow.addColorStop(0.82, `${spec.colorCss}1e`);
-      glow.addColorStop(1, 'rgba(0,0,0,0)');
-      c.fillStyle = glow;
-      c.fillRect(0, 0, size, size);
-
-      // Core glassy orb gradient
-      const fill = c.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r * 0.94);
-      fill.addColorStop(0, spec.coreCss);
-      fill.addColorStop(0.42, spec.colorCss);
-      fill.addColorStop(1, '#090d1e');
+      // 1) Circular mask covering full radius
+      c.save();
       c.beginPath();
-      c.arc(cx, cy, r * 0.92, 0, Math.PI * 2);
-      c.fillStyle = fill;
-      c.fill();
+      c.arc(cx, cy, outerR - 1.5, 0, Math.PI * 2);
+      c.closePath();
+      c.clip();
 
-      // Razor outer neon rim
-      c.lineWidth = 5;
+      const rawKey = `cat_raw_${spec.tier}`;
+      if (this.textures.exists(rawKey)) {
+        const srcImg = this.textures.get(rawKey).getSourceImage() as HTMLImageElement | HTMLCanvasElement;
+        const padScale = 1.05;
+        const drawSize = size * padScale;
+        const offset = (size - drawSize) * 0.5;
+        c.drawImage(srcImg, offset, offset, drawSize, drawSize);
+      } else {
+        c.fillStyle = spec.colorCss;
+        c.fillRect(0, 0, size, size);
+      }
+
+      // Soft gacha-capsule highlight arc on top-left
+      const gloss = c.createRadialGradient(
+        cx - outerR * 0.35,
+        cy - outerR * 0.38,
+        outerR * 0.04,
+        cx,
+        cy,
+        outerR
+      );
+      gloss.addColorStop(0, 'rgba(255, 255, 255, 0.34)');
+      gloss.addColorStop(0.45, 'rgba(255, 255, 255, 0.05)');
+      gloss.addColorStop(1, 'rgba(91, 50, 70, 0.14)');
+      c.fillStyle = gloss;
+      c.fillRect(0, 0, size, size);
+      c.restore();
+
+      // 2) Crisp Candy-Pastel Frame touching exact physical perimeter (outerR - 0.5)
+      c.beginPath();
+      c.arc(cx, cy, outerR - 2.2, 0, Math.PI * 2);
+      c.lineWidth = 3.5;
+      c.strokeStyle = '#6c3b52';
+      c.stroke();
+
+      c.beginPath();
+      c.arc(cx, cy, outerR - 5.5, 0, Math.PI * 2);
+      c.lineWidth = Math.max(4.5, outerR * 0.075);
       c.strokeStyle = spec.colorCss;
       c.stroke();
 
-      // Inner specular glass highlight arc
       c.beginPath();
-      c.arc(cx, cy, r * 0.72, Math.PI * 1.12, Math.PI * 1.62);
-      c.lineWidth = Math.max(3, r * 0.08);
-      c.lineCap = 'round';
-      c.strokeStyle = 'rgba(255,255,255,0.72)';
+      c.arc(cx, cy, outerR - 8.5, 0, Math.PI * 2);
+      c.lineWidth = 2;
+      c.strokeStyle = 'rgba(255, 255, 255, 0.85)';
       c.stroke();
 
-      // High-contrast Tier Numeral
-      c.fillStyle = '#04050d';
-      c.font = `900 ${Math.round(r * 0.68)}px Inter, system-ui, sans-serif`;
+      // 3) Compact Tier Badge Pill at bottom edge so progression stays crystal-clear
+      const badgeR = Math.max(11, outerR * 0.16);
+      const badgeY = cy + outerR * 0.68;
+      c.beginPath();
+      c.arc(cx, badgeY, badgeR, 0, Math.PI * 2);
+      c.fillStyle = 'rgba(255, 248, 252, 0.94)';
+      c.fill();
+      c.lineWidth = 2.5;
+      c.strokeStyle = spec.colorCss;
+      c.stroke();
+
+      c.fillStyle = '#5b2b42';
+      c.font = `900 ${Math.round(badgeR * 1.15)}px Inter, system-ui, sans-serif`;
       c.textAlign = 'center';
       c.textBaseline = 'middle';
-      c.fillText(String(spec.tier), cx + 1.5, cy + 2.5);
-      c.fillStyle = '#ffffff';
-      c.fillText(String(spec.tier), cx, cy + 1);
+      c.fillText(String(spec.tier), cx, badgeY + 0.5);
 
       tex.refresh();
     }
   }
 
   private buildChamberVisuals(): void {
-    const g = this.add.graphics().setDepth(2);
-    // Chamber glowing glass frame
-    g.lineStyle(3, 0x00f0ff, 0.55);
+    const g = this.add.graphics().setDepth(3);
+
+    // Translucent frosted strawberry-cream glass jar interior
+    g.fillStyle(0xfff7fa, 0.34);
+    g.fillRoundedRect(WALL_LEFT, LAUNCHER_Y + 24, WALL_RIGHT - WALL_LEFT, FLOOR_Y - (LAUNCHER_Y + 24), {
+      tl: 0,
+      tr: 0,
+      bl: 16,
+      br: 16
+    });
+
+    // Draw outer rim at +/- 3px so inner jar boundary aligns to exact WALL_LEFT, WALL_RIGHT, FLOOR_Y
+    g.lineStyle(6, 0xff8ab8, 0.92);
+    g.beginPath();
+    g.moveTo(WALL_LEFT - 3, LAUNCHER_Y + 24);
+    g.lineTo(WALL_LEFT - 3, FLOOR_Y + 3);
+    g.lineTo(WALL_RIGHT + 3, FLOOR_Y + 3);
+    g.lineTo(WALL_RIGHT + 3, LAUNCHER_Y + 24);
+    g.strokePath();
+
+    g.lineStyle(2, 0xffffff, 0.8);
     g.beginPath();
     g.moveTo(WALL_LEFT, LAUNCHER_Y + 24);
     g.lineTo(WALL_LEFT, FLOOR_Y);
     g.lineTo(WALL_RIGHT, FLOOR_Y);
     g.lineTo(WALL_RIGHT, LAUNCHER_Y + 24);
     g.strokePath();
-
-    // Subtle floor glow pad
-    g.fillStyle(0x00f0ff, 0.08);
-    g.fillRect(WALL_LEFT, FLOOR_Y - 4, WALL_RIGHT - WALL_LEFT, 8);
   }
 
   private setupMatterBoundsAndCollisions(): void {
     const wallOpts: Phaser.Types.Physics.Matter.MatterBodyConfig = {
       isStatic: true,
-      friction: 0.06,
-      restitution: 0.45
+      friction: 0.05,
+      restitution: 0.25,
+      slop: 0.005
     };
-    const wallThick = 40;
-    this.matter.add.rectangle(WALL_LEFT - wallThick * 0.5, ARENA_H * 0.5, wallThick, ARENA_H + 80, wallOpts);
-    this.matter.add.rectangle(WALL_RIGHT + wallThick * 0.5, ARENA_H * 0.5, wallThick, ARENA_H + 80, wallOpts);
-    this.matter.add.rectangle(ARENA_W * 0.5, FLOOR_Y + wallThick * 0.5, ARENA_W + 80, wallThick, wallOpts);
+    const wallThick = 60;
+    this.matter.add.rectangle(WALL_LEFT - wallThick * 0.5, ARENA_H * 0.5, wallThick, ARENA_H + 140, wallOpts);
+    this.matter.add.rectangle(WALL_RIGHT + wallThick * 0.5, ARENA_H * 0.5, wallThick, ARENA_H + 140, wallOpts);
+    this.matter.add.rectangle(ARENA_W * 0.5, FLOOR_Y + wallThick * 0.5, ARENA_W + 140, wallThick, wallOpts);
 
     this.matter.world.on('collisionstart', (ev: Phaser.Physics.Matter.Events.CollisionStartEvent) => {
       if (phase !== 'playing') return;
@@ -432,8 +517,8 @@ class NeonMergeScene extends Phaser.Scene {
 
       for (let i = 0; i < ev.pairs.length; i++) {
         const pair = ev.pairs[i];
-        const bA = pair.bodyA as { id: number; velocity?: { x: number; y: number }; position?: { x: number } };
-        const bB = pair.bodyB as { id: number; velocity?: { x: number; y: number }; position?: { x: number } };
+        const bA = pair.bodyA as { id: number; velocity?: { x: number; y: number } };
+        const bB = pair.bodyB as { id: number; velocity?: { x: number; y: number } };
         const orbA = this.orbsByBodyId.get(bA.id);
         const orbB = this.orbsByBodyId.get(bB.id);
 
@@ -447,33 +532,30 @@ class NeonMergeScene extends Phaser.Scene {
             this.queuedMergeBodyIds.add(orbA.bodyId);
             this.queuedMergeBodyIds.add(orbB.bodyId);
             this.pendingMerges.push({ idA: orbA.bodyId, idB: orbB.bodyId, tier: orbA.tier });
-          } else if (now - this.lastBounceAtMs > 55) {
-            const vx = (bA.velocity?.x ?? 0) - (bB.velocity?.x ?? 0);
-            const vy = (bA.velocity?.y ?? 0) - (bB.velocity?.y ?? 0);
+          } else if (now - this.lastBounceAtMs > 65) {
+            const vx = orbA.body.velocity.x - orbB.body.velocity.x;
+            const vy = orbA.body.velocity.y - orbB.body.velocity.y;
             const relSpeed = Math.hypot(vx, vy);
-            if (relSpeed > 2.2) {
+            if (relSpeed > 2.4) {
               this.lastBounceAtMs = now;
-              const pan = ((orbA.sprite.x / ARENA_W) - 0.5) * 1.4;
+              const pan = (orbA.body.position.x / ARENA_W - 0.5) * 1.4;
               sampleBank.playSample('bounce', {
-                volume: Math.min(0.45, 0.14 + relSpeed * 0.028),
-                rate: Math.max(0.8, 1.32 - orbA.tier * 0.05),
+                volume: Math.min(0.4, 0.14 + relSpeed * 0.025),
+                rate: Math.max(0.84, 1.3 - orbA.tier * 0.045),
                 pan
               });
             }
           }
-        } else if ((orbA || orbB) && now - this.lastBounceAtMs > 75) {
+        } else if ((orbA || orbB) && now - this.lastBounceAtMs > 85) {
           const hitOrb = orbA ?? orbB;
           if (hitOrb) {
-            const spd = Math.hypot(
-              hitOrb.sprite.body ? (hitOrb.sprite.body as { velocity: { x: number; y: number } }).velocity.x : 0,
-              hitOrb.sprite.body ? (hitOrb.sprite.body as { velocity: { x: number; y: number } }).velocity.y : 0
-            );
+            const spd = Math.hypot(hitOrb.body.velocity.x, hitOrb.body.velocity.y);
             if (spd > 3.6) {
               this.lastBounceAtMs = now;
               sampleBank.playSample('bounce', {
-                volume: Math.min(0.32, spd * 0.022),
+                volume: Math.min(0.3, spd * 0.02),
                 rate: 1.05,
-                pan: ((hitOrb.sprite.x / ARENA_W) - 0.5) * 1.4
+                pan: (hitOrb.body.position.x / ARENA_W - 0.5) * 1.4
               });
             }
           }
@@ -484,10 +566,9 @@ class NeonMergeScene extends Phaser.Scene {
 
   private updateAimTarget(rawX: number, rawY: number): void {
     const spec = getOrbSpec(this.currentTier);
-    const minX = WALL_LEFT + spec.radius + 6;
-    const maxX = WALL_RIGHT - spec.radius - 6;
+    const minX = WALL_LEFT + spec.radius + 4;
+    const maxX = WALL_RIGHT - spec.radius - 4;
 
-    // Gentle launcher tracking toward finger X while preserving crisp bank-shot angle control
     this.launcherX = Phaser.Math.Clamp(
       ARENA_W * 0.5 + (rawX - ARENA_W * 0.5) * 0.36,
       minX,
@@ -514,17 +595,19 @@ class NeonMergeScene extends Phaser.Scene {
   private fireCurrentOrb(): void {
     if (this.reloadCooldownMs > 0) return;
 
-    const spec = getOrbSpec(this.currentTier);
     const { nx, ny } = this.getAimUnitVector();
     const fired = this.spawnOrbAt(this.launcherX, LAUNCHER_Y + 4, this.currentTier);
 
-    const launchSpeed = 12.6;
-    fired.sprite.setVelocity(nx * launchSpeed, ny * launchSpeed);
+    const launchSpeed = 12.2;
+    this.matter.body.setVelocity(fired.body, {
+      x: nx * launchSpeed,
+      y: ny * launchSpeed
+    });
 
     sampleBank.playSample('fire', {
       volume: 0.72,
-      rate: Math.max(0.85, 1.18 - this.currentTier * 0.04),
-      pan: ((this.launcherX / ARENA_W) - 0.5) * 1.2
+      rate: Math.max(0.88, 1.18 - this.currentTier * 0.04),
+      pan: (this.launcherX / ARENA_W - 0.5) * 1.2
     });
 
     this.reloadCooldownMs = 340;
@@ -532,8 +615,6 @@ class NeonMergeScene extends Phaser.Scene {
     this.nextTier = pickNextSpawnTier(maxTierReached, Math.random);
     this.refreshPreviewOrb();
     updateHud(this.currentTier, this.nextTier);
-
-    void spec;
   }
 
   public fireQuickFromCenter(): void {
@@ -548,8 +629,8 @@ class NeonMergeScene extends Phaser.Scene {
     const spec = getOrbSpec(this.currentTier);
     this.launcherX = Phaser.Math.Clamp(
       this.launcherX + delta,
-      WALL_LEFT + spec.radius + 6,
-      WALL_RIGHT - spec.radius - 6
+      WALL_LEFT + spec.radius + 4,
+      WALL_RIGHT - spec.radius - 4
     );
     this.aimX = this.launcherX;
     this.previewOrb.setX(this.launcherX);
@@ -557,52 +638,74 @@ class NeonMergeScene extends Phaser.Scene {
 
   private refreshPreviewOrb(): void {
     const spec = getOrbSpec(this.currentTier);
-    this.previewOrb.setTexture(`orb_${spec.tier}`);
+    this.previewOrb.setTexture(`cat_orb_${spec.tier}`);
     this.previewOrb.setDisplaySize(spec.radius * 2, spec.radius * 2);
     this.previewOrb.setPosition(this.launcherX, LAUNCHER_Y);
-    this.previewOrb.setScale(0.25);
     this.previewOrb.setVisible(false);
   }
 
-  private spawnOrbAt(x: number, y: number, tier: number): OrbEntity {
+  /**
+   * Spawns a pure Matter circle body decoupled from visual Image scaling so
+   * collision geometry always remains 1:1 with the rendered circular cat badge.
+   */
+  private spawnOrbAt(x: number, y: number, tier: number, popAnim = false): OrbEntity {
     const spec = getOrbSpec(tier);
-    const clampedX = Phaser.Math.Clamp(x, WALL_LEFT + spec.radius + 2, WALL_RIGHT - spec.radius - 2);
-    const clampedY = Phaser.Math.Clamp(y, LAUNCHER_Y, FLOOR_Y - spec.radius - 2);
+    const clampedX = Phaser.Math.Clamp(x, WALL_LEFT + spec.radius + 1, WALL_RIGHT - spec.radius - 1);
+    const clampedY = Phaser.Math.Clamp(y, LAUNCHER_Y, FLOOR_Y - spec.radius - 1);
 
-    const sprite = this.matter.add.image(clampedX, clampedY, `orb_${spec.tier}`, undefined, {
-      shape: { type: 'circle', radius: spec.radius },
-      restitution: spec.restitution,
-      friction: 0.08,
-      frictionAir: 0.012,
-      density: 0.002 * spec.mass
-    });
-    sprite.setDisplaySize(spec.radius * 2, spec.radius * 2);
+    const body = this.matter.add.circle(
+      clampedX,
+      clampedY,
+      spec.radius,
+      {
+        restitution: spec.restitution,
+        friction: 0.05,
+        frictionAir: 0.008,
+        density: 0.0022 * spec.mass,
+        slop: 0.006
+      },
+      32
+    );
+
+    const sprite = this.add.image(clampedX, clampedY, `cat_orb_${spec.tier}`);
     sprite.setDepth(6);
+    if (popAnim) {
+      sprite.setDisplaySize(spec.radius * 1.15, spec.radius * 1.15);
+      this.tweens.add({
+        targets: sprite,
+        displayWidth: spec.radius * 2,
+        displayHeight: spec.radius * 2,
+        duration: 170,
+        ease: 'Back.easeOut'
+      });
+    } else {
+      sprite.setDisplaySize(spec.radius * 2, spec.radius * 2);
+    }
 
-    const bodyId = (sprite.body as { id: number }).id;
     const orb: OrbEntity = {
-      bodyId,
+      bodyId: body.id,
+      body,
       sprite,
       tier: spec.tier,
       radius: spec.radius,
       bornAtMs: this.time.now
     };
-    this.orbsByBodyId.set(bodyId, orb);
+    this.orbsByBodyId.set(body.id, orb);
     return orb;
   }
 
   private removeOrbEntity(orb: OrbEntity): void {
     this.orbsByBodyId.delete(orb.bodyId);
+    this.matter.world.remove(orb.body);
     if (orb.sprite && orb.sprite.scene) {
       orb.sprite.destroy();
     }
   }
 
   public resetMatchState(startPlaying: boolean): void {
-    for (const orb of this.orbsByBodyId.values()) {
-      if (orb.sprite && orb.sprite.scene) orb.sprite.destroy();
+    for (const orb of Array.from(this.orbsByBodyId.values())) {
+      this.removeOrbEntity(orb);
     }
-    this.orbsByBodyId.clear();
     this.queuedMergeBodyIds.clear();
     this.pendingMerges = [];
 
@@ -620,14 +723,16 @@ class NeonMergeScene extends Phaser.Scene {
     this.refreshPreviewOrb();
 
     if (startPlaying) {
-      // Seed 2 starter orbs cleanly at chamber bottom so action begins immediately!
-      this.spawnOrbAt(ARENA_W * 0.38, FLOOR_Y - 34, 1);
-      this.spawnOrbAt(ARENA_W * 0.62, FLOOR_Y - 34, 1);
+      const r1 = getOrbSpec(1).radius;
+      this.spawnOrbAt(ARENA_W * 0.36, FLOOR_Y - r1 - 2, 1);
+      this.spawnOrbAt(ARENA_W * 0.64, FLOOR_Y - r1 - 2, 1);
+      const rCur = getOrbSpec(this.currentTier).radius;
       this.previewOrb.setVisible(true);
+      this.previewOrb.setDisplaySize(rCur * 0.6, rCur * 0.6);
       this.tweens.add({
         targets: this.previewOrb,
-        displayWidth: getOrbSpec(this.currentTier).radius * 2,
-        displayHeight: getOrbSpec(this.currentTier).radius * 2,
+        displayWidth: rCur * 2,
+        displayHeight: rCur * 2,
         duration: 180,
         ease: 'Back.easeOut'
       });
@@ -653,7 +758,7 @@ class NeonMergeScene extends Phaser.Scene {
     }
 
     const candidates = Array.from(this.orbsByBodyId.values()).sort((a, b) =>
-      isEmergencyRevive ? a.sprite.y - b.sprite.y : a.tier - b.tier || a.sprite.y - b.sprite.y
+      isEmergencyRevive ? a.body.position.y - b.body.position.y : a.tier - b.tier || a.body.position.y - b.body.position.y
     );
     const removeMax = isEmergencyRevive ? 5 : 3;
     let cleared = 0;
@@ -662,33 +767,38 @@ class NeonMergeScene extends Phaser.Scene {
       if (orb.tier <= 4 || isEmergencyRevive) {
         const spec = getOrbSpec(orb.tier);
         score += spec.points * 2;
-        this.mergeEmitter.explode(14, orb.sprite.x, orb.sprite.y);
+        this.mergeEmitter.setParticleTint(spec.colorHex);
+        this.mergeEmitter.explode(14, orb.body.position.x, orb.body.position.y);
         this.removeOrbEntity(orb);
         cleared += 1;
       }
     }
 
-    // Pop remaining orbs upward gently for re-sorting chains!
     for (const orb of this.orbsByBodyId.values()) {
-      const sideKick = ((orb.sprite.x - ARENA_W * 0.5) / ARENA_W) * 4.5;
-      orb.sprite.setVelocity(sideKick, -8.5);
+      const sideKick = ((orb.body.position.x - ARENA_W * 0.5) / ARENA_W) * 4.2;
+      this.matter.body.setVelocity(orb.body, { x: sideKick, y: -7.8 });
     }
 
     this.dangerTimerSec = 0;
     sampleBank.playSample('shockwave', { volume: 0.85, rate: 1.0 });
-    this.cameras.main.shake(220, 0.011);
-    this.cameras.main.flash(180, 0, 240, 255, false);
+    this.cameras.main.shake(200, 0.01);
+    this.cameras.main.flash(180, 255, 180, 215, false);
     updateScoreDisplay();
     updateHud(this.currentTier, this.nextTier);
   }
 
   update(time: number, delta: number): void {
+    // Keep visual cat sprites synced 1:1 with rigid Matter physics bodies
+    for (const orb of this.orbsByBodyId.values()) {
+      orb.sprite.setPosition(orb.body.position.x, orb.body.position.y);
+      orb.sprite.setRotation(orb.body.angle);
+    }
+
     if (phase !== 'playing') {
       this.aimGraphics.clear();
       return;
     }
 
-    // 1) Safely process queued identical-tier merges outside Matter callback
     if (this.pendingMerges.length > 0) {
       const batch = this.pendingMerges.splice(0, this.pendingMerges.length);
       for (const req of batch) {
@@ -698,8 +808,8 @@ class NeonMergeScene extends Phaser.Scene {
         const orbB = this.orbsByBodyId.get(req.idB);
         if (!orbA || !orbB) continue;
 
-        const mx = (orbA.sprite.x + orbB.sprite.x) * 0.5;
-        const my = (orbA.sprite.y + orbB.sprite.y) * 0.5;
+        const mx = (orbA.body.position.x + orbB.body.position.x) * 0.5;
+        const my = (orbA.body.position.y + orbB.body.position.y) * 0.5;
         this.removeOrbEntity(orbA);
         this.removeOrbEntity(orbB);
 
@@ -714,49 +824,39 @@ class NeonMergeScene extends Phaser.Scene {
         maxTierReached = Math.max(maxTierReached, outcome.nextTier);
         overdriveCharge = Math.min(100, overdriveCharge + outcome.overdriveGain);
 
-        const mergedOrb = this.spawnOrbAt(mx, my, outcome.nextTier);
-        mergedOrb.sprite.setVelocity(0, -2.6);
-        mergedOrb.sprite.setScale(0.3);
-        const finalPx = nextSpec.radius * 2;
-        this.tweens.add({
-          targets: mergedOrb.sprite,
-          displayWidth: finalPx,
-          displayHeight: finalPx,
-          duration: 190,
-          ease: 'Back.easeOut'
-        });
+        const mergedOrb = this.spawnOrbAt(mx, my, outcome.nextTier, true);
+        this.matter.body.setVelocity(mergedOrb.body, { x: 0, y: -2.2 });
 
-        // Radial Matter velocity impulse on nearby orbs
         for (const other of this.orbsByBodyId.values()) {
           if (other.bodyId === mergedOrb.bodyId) continue;
-          const dx = other.sprite.x - mx;
-          const dy = other.sprite.y - my;
+          const dx = other.body.position.x - mx;
+          const dy = other.body.position.y - my;
           const dist = Math.hypot(dx, dy);
           if (dist > 1 && dist < outcome.shockwaveRadius) {
-            const push = (1 - dist / outcome.shockwaveRadius) * (2.6 + nextSpec.tier * 0.45);
-            const cur = (other.sprite.body as { velocity: { x: number; y: number } }).velocity;
-            other.sprite.setVelocity(cur.x + (dx / dist) * push, cur.y + (dy / dist) * push - 0.8);
+            const push = (1 - dist / outcome.shockwaveRadius) * (2.1 + nextSpec.tier * 0.35);
+            this.matter.body.setVelocity(other.body, {
+              x: other.body.velocity.x + (dx / dist) * push,
+              y: other.body.velocity.y + (dy / dist) * push - 0.65
+            });
           }
         }
 
-        // Visual & audio celebration
         this.mergeEmitter.setParticleTint(nextSpec.colorHex);
         this.mergeEmitter.explode(10 + nextSpec.tier * 3, mx, my);
-        this.cameras.main.shake(90 + nextSpec.tier * 14, 0.004 + nextSpec.tier * 0.0009);
+        this.cameras.main.shake(80 + nextSpec.tier * 12, 0.003 + nextSpec.tier * 0.0007);
 
         sampleBank.playSample(nextSpec.tier >= 7 ? 'supernova' : 'merge', {
           volume: Math.min(0.95, 0.58 + nextSpec.tier * 0.04),
-          rate: Math.max(0.75, 1.15 - nextSpec.tier * 0.03),
-          pan: ((mx / ARENA_W) - 0.5) * 1.4
+          rate: Math.max(0.8, 1.15 - nextSpec.tier * 0.028),
+          pan: (mx / ARENA_W - 0.5) * 1.4
         });
         sampleBank.playChainMergeChord(this.chainCount, nextSpec.tier);
-        triggerChainBanner(this.chainCount, nextSpec.name);
+        triggerChainBanner(this.chainCount, nextSpec.tier);
         updateScoreDisplay();
         updateHud(this.currentTier, this.nextTier);
       }
     }
 
-    // 2) Reload cooldown & chain decay
     if (this.chainWindowMs > 0) {
       this.chainWindowMs = Math.max(0, this.chainWindowMs - delta);
       if (this.chainWindowMs === 0) this.chainCount = 0;
@@ -767,6 +867,7 @@ class NeonMergeScene extends Phaser.Scene {
       if (this.reloadCooldownMs === 0) {
         const spec = getOrbSpec(this.currentTier);
         this.previewOrb.setVisible(true);
+        this.previewOrb.setDisplaySize(spec.radius * 0.6, spec.radius * 0.6);
         this.tweens.add({
           targets: this.previewOrb,
           displayWidth: spec.radius * 2,
@@ -777,10 +878,9 @@ class NeonMergeScene extends Phaser.Scene {
       }
     }
 
-    // 3) Check Danger Laser Threshold
     let anyAbove = false;
     for (const orb of this.orbsByBodyId.values()) {
-      if (time - orb.bornAtMs > 1150 && orb.sprite.y - orb.radius < DANGER_Y) {
+      if (time - orb.bornAtMs > 1200 && orb.body.position.y - orb.radius < DANGER_Y) {
         anyAbove = true;
         break;
       }
@@ -799,9 +899,9 @@ class NeonMergeScene extends Phaser.Scene {
   private drawDangerLaser(time: number, dangerRatio: number): void {
     this.dangerLineGraphics.clear();
     const blink = dangerRatio > 0.05 ? 0.5 + 0.5 * Math.sin(time * 0.018) : 0;
-    const alpha = dangerRatio > 0.05 ? 0.45 + blink * 0.5 : 0.24;
-    const color = dangerRatio > 0.05 ? 0xff2a5f : 0xf97316;
-    this.dangerLineGraphics.lineStyle(dangerRatio > 0.05 ? 2.5 : 1.5, color, alpha);
+    const alpha = dangerRatio > 0.05 ? 0.5 + blink * 0.45 : 0.32;
+    const color = dangerRatio > 0.05 ? 0xf43f5e : 0xf472b6;
+    this.dangerLineGraphics.lineStyle(dangerRatio > 0.05 ? 3 : 2, color, alpha);
 
     for (let x = WALL_LEFT + 6; x < WALL_RIGHT - 6; x += 18) {
       this.dangerLineGraphics.beginPath();
@@ -817,13 +917,11 @@ class NeonMergeScene extends Phaser.Scene {
 
     const spec = getOrbSpec(this.currentTier);
     if (!this.isAiming) {
-      // Subtle ready ring around launcher orb
-      this.aimGraphics.lineStyle(2, spec.colorHex, 0.45);
-      this.aimGraphics.strokeCircle(this.launcherX, LAUNCHER_Y, spec.radius + 7);
+      this.aimGraphics.lineStyle(2.5, spec.colorHex, 0.55);
+      this.aimGraphics.strokeCircle(this.launcherX, LAUNCHER_Y, spec.radius + 6);
       return;
     }
 
-    // Wall-reflected laser trajectory dots!
     const { nx, ny } = this.getAimUnitVector();
     let cx = this.launcherX;
     let cy = LAUNCHER_Y;
@@ -847,9 +945,9 @@ class NeonMergeScene extends Phaser.Scene {
         vx = -Math.abs(vx);
       }
 
-      const alpha = Math.max(0.15, (remDist / 470) * 0.9);
+      const alpha = Math.max(0.2, (remDist / 470) * 0.92);
       this.aimGraphics.fillStyle(spec.colorHex, alpha);
-      this.aimGraphics.fillCircle(cx, cy, 3.2);
+      this.aimGraphics.fillCircle(cx, cy, 4);
     }
   }
 }
@@ -860,7 +958,6 @@ function startNewRun(): void {
   monetization.signalGameplayStart();
 
   score = 0;
-  displayedScore = 0;
   maxTierReached = 1;
   mergeCount = 0;
   bestChain = 1;
@@ -876,7 +973,7 @@ const config: Phaser.Types.Core.GameConfig = {
   parent: 'phaser-host',
   width: ARENA_W,
   height: ARENA_H,
-  backgroundColor: '#04050d',
+  backgroundColor: '#fff0f5',
   scale: {
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.NO_CENTER
@@ -884,13 +981,15 @@ const config: Phaser.Types.Core.GameConfig = {
   physics: {
     default: 'matter',
     matter: {
-      gravity: { x: 0, y: 1.1 },
-      enableSleeping: false
+      gravity: { x: 0, y: 1.05 },
+      enableSleeping: false,
+      positionIterations: 10,
+      velocityIterations: 8
     }
   },
   scene: [
     (() => {
-      activeScene = new NeonMergeScene();
+      activeScene = new MeowMergeScene();
       return activeScene;
     })()
   ]
@@ -901,7 +1000,6 @@ window.addEventListener('resize', () => {
   phaserGame.scale.refresh();
 });
 
-// Event Listeners
 startBtn.addEventListener('click', () => startNewRun());
 retryBtn.addEventListener('click', () => startNewRun());
 restartTopBtn.addEventListener('click', () => startNewRun());
@@ -921,8 +1019,8 @@ muteBtn.addEventListener('click', () => {
 
 reviveBtn.addEventListener('click', async () => {
   const ok = await monetization.showRewardedBoost(
-    '광고 보고 비상 충격파 발사!',
-    'Watch Ad for Emergency Blast!'
+    '광고 보고 냥발 젤리 팡 충격파로 부활!',
+    'Watch Ad for Emergency Paw Boop!'
   );
   if (ok) {
     phase = 'playing';
@@ -972,21 +1070,22 @@ shareCardBtn.addEventListener('click', () => {
   const lang = getLang();
   const rank = computeNeonMergeRank(score, maxTierReached, bestChain);
   const peakSpec = getOrbSpec(maxTierReached);
+  const peakName = lang === 'ko' ? peakSpec.nameKo : peakSpec.name;
   void shareOrDownloadCard(
     {
       gameId: GAME_ID,
-      title: 'NEON SLING MERGE',
-      subtitle: lang === 'ko' ? '물리 슬링샷 연쇄 합체 아케이드' : 'PHASER SLINGSHOT PHYSICS MERGE',
-      theme: 'cyber',
-      accentColor: '#00f0ff',
-      secondaryColor: '#ff2a5f',
+      title: lang === 'ko' ? '냥이 슬링 머지' : 'MEOW SLING MERGE',
+      subtitle: lang === 'ko' ? '귀염폭발 고양이 물리 슬링샷 퍼즐' : 'CUTE CAT PHYSICS SLINGSHOT PUZZLE',
+      theme: 'pixel',
+      accentColor: '#ff6b9d',
+      secondaryColor: '#ffb74d',
       score: Math.floor(score),
       rank,
       stats: [
-        { label: lang === 'ko' ? '최고 코어' : 'PEAK CORE', value: `LV.${peakSpec.tier} ${peakSpec.name}` },
+        { label: lang === 'ko' ? '최고 고양이' : 'PEAK CAT', value: `LV.${peakSpec.tier} ${peakName}` },
         { label: lang === 'ko' ? '최대 연쇄' : 'BEST CHAIN', value: `x${bestChain}` },
         { label: lang === 'ko' ? '총 합체' : 'MERGES', value: `${mergeCount}` },
-        { label: lang === 'ko' ? '오버드라이브' : 'OVERDRIVE', value: `${Math.round(overdriveCharge)}%` }
+        { label: lang === 'ko' ? '냥파워' : 'PAW POWER', value: `${Math.round(overdriveCharge)}%` }
       ],
       challengeUrl: getCurrentChallengeUrl(),
       lang

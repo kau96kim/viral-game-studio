@@ -1,6 +1,7 @@
 export interface OrbTierSpec {
   tier: number;
   name: string;
+  nameKo: string;
   radius: number;
   mass: number;
   restitution: number;
@@ -31,98 +32,107 @@ export const MAX_ORB_TIER = 10;
 export const ORB_TIERS: readonly OrbTierSpec[] = [
   {
     tier: 1,
-    name: 'SPARK',
-    radius: 17,
+    name: 'BABY CHEESE',
+    nameKo: '아기 치즈냥',
+    radius: 19,
     mass: 1.0,
-    restitution: 0.44,
+    restitution: 0.28,
     points: 10,
-    colorHex: 0x00f0ff,
-    colorCss: '#00f0ff',
-    coreCss: '#ccfbff'
+    colorHex: 0xffb74d,
+    colorCss: '#ffb74d',
+    coreCss: '#fff3e0'
   },
   {
     tier: 2,
-    name: 'PULSE',
-    radius: 22,
+    name: 'MOCHI WHITE',
+    nameKo: '찹쌀떡냥',
+    radius: 24,
     mass: 1.5,
-    restitution: 0.41,
+    restitution: 0.26,
     points: 30,
-    colorHex: 0x34d399,
-    colorCss: '#34d399',
-    coreCss: '#d1fae5'
+    colorHex: 0xf48fb1,
+    colorCss: '#f48fb1',
+    coreCss: '#fce4ec'
   },
   {
     tier: 3,
-    name: 'PRISM',
-    radius: 28,
+    name: 'TUXEDO JELLY',
+    nameKo: '턱시도 젤리냥',
+    radius: 30,
     mass: 2.2,
-    restitution: 0.38,
+    restitution: 0.25,
     points: 75,
-    colorHex: 0xfde047,
-    colorCss: '#fde047',
-    coreCss: '#fef9c3'
+    colorHex: 0x7dd3fc,
+    colorCss: '#7dd3fc',
+    coreCss: '#e0f2fe'
   },
   {
     tier: 4,
-    name: 'VORTEX',
-    radius: 34,
+    name: 'CALICO BERRY',
+    nameKo: '삼색 뚱냥',
+    radius: 37,
     mass: 3.1,
-    restitution: 0.36,
+    restitution: 0.24,
     points: 160,
-    colorHex: 0xf97316,
-    colorCss: '#f97316',
+    colorHex: 0xfb923c,
+    colorCss: '#fb923c',
     coreCss: '#ffedd5'
   },
   {
     tier: 5,
-    name: 'SOLAR',
-    radius: 41,
+    name: 'VELVET BLUE',
+    nameKo: '벨벳 블루냥',
+    radius: 44,
     mass: 4.4,
-    restitution: 0.34,
+    restitution: 0.22,
     points: 320,
-    colorHex: 0xff2a5f,
-    colorCss: '#ff2a5f',
-    coreCss: '#ffe4e6'
+    colorHex: 0xa78bfa,
+    colorCss: '#a78bfa',
+    coreCss: '#ede9fe'
   },
   {
     tier: 6,
-    name: 'HYPER',
-    radius: 49,
+    name: 'LATTE RAGDOLL',
+    nameKo: '라떼 랙돌냥',
+    radius: 52,
     mass: 6.1,
-    restitution: 0.31,
+    restitution: 0.21,
     points: 650,
-    colorHex: 0xc084fc,
-    colorCss: '#c084fc',
-    coreCss: '#f3e8ff'
+    colorHex: 0xf9a8d4,
+    colorCss: '#f9a8d4',
+    coreCss: '#fdf2f8'
   },
   {
     tier: 7,
-    name: 'NOVA',
-    radius: 58,
+    name: 'HIPSTER SHADES',
+    nameKo: '하트선글 힙냥',
+    radius: 61,
     mass: 8.4,
-    restitution: 0.29,
+    restitution: 0.19,
     points: 1300,
-    colorHex: 0x38bdf8,
-    colorCss: '#38bdf8',
-    coreCss: '#e0f2fe'
+    colorHex: 0xff6b9d,
+    colorCss: '#ff6b9d',
+    coreCss: '#ffe4ef'
   },
   {
     tier: 8,
-    name: 'ECLIPSE',
-    radius: 68,
+    name: 'BERRY BONNET',
+    nameKo: '딸기모자냥',
+    radius: 70,
     mass: 11.4,
-    restitution: 0.27,
+    restitution: 0.18,
     points: 2600,
-    colorHex: 0xf43f5e,
-    colorCss: '#f43f5e',
+    colorHex: 0xfb7185,
+    colorCss: '#fb7185',
     coreCss: '#fff1f2'
   },
   {
     tier: 9,
-    name: 'GALAXY',
-    radius: 78,
+    name: 'ROYAL CHONK',
+    nameKo: '왕관 황금뚱냥',
+    radius: 80,
     mass: 15.0,
-    restitution: 0.25,
+    restitution: 0.17,
     points: 5200,
     colorHex: 0xfacc15,
     colorCss: '#facc15',
@@ -130,14 +140,15 @@ export const ORB_TIERS: readonly OrbTierSpec[] = [
   },
   {
     tier: 10,
-    name: 'SUPERNOVA',
-    radius: 90,
+    name: 'GALAXY QUEEN',
+    nameKo: '우주 퀸냥',
+    radius: 91,
     mass: 20.0,
-    restitution: 0.23,
+    restitution: 0.16,
     points: 12000,
-    colorHex: 0xf8fafc,
-    colorCss: '#f8fafc',
-    coreCss: '#00f0ff'
+    colorHex: 0xe879f9,
+    colorCss: '#e879f9',
+    coreCss: '#fdf4ff'
   }
 ];
 
@@ -171,8 +182,8 @@ export function computeMergeOutcome(
   const boost = overdriveActive ? 1.5 : 1.0;
   const points = Math.round(spec.points * chainMultiplier * boost);
   const overdriveGain = Math.min(32, Math.max(14, 12 + nextTier * 2 + (safeChain - 1) * 3));
-  const shockwaveRadius = Math.round(86 + nextTier * 16);
-  const shockwaveImpulse = Number((0.024 + nextTier * 0.0055).toFixed(4));
+  const shockwaveRadius = Math.round(88 + nextTier * 16);
+  const shockwaveImpulse = Number((0.022 + nextTier * 0.005).toFixed(4));
 
   return {
     nextTier,

@@ -16,8 +16,8 @@ const SFX_URLS: Record<StudioSfxKey, string> = {
   shockwave: orbShockwaveUrl
 };
 
-// D-minor pentatonic scale notes for musical chain-merge synth reinforcement
-const D_MINOR_PENTA = ['D4', 'F4', 'G4', 'A4', 'C5', 'D5', 'F5', 'G5', 'A5', 'C6', 'D6'];
+// Joyful F-Major Pentatonic music-box scale for cute cat chain merges
+const F_MAJOR_PENTA = ['F4', 'G4', 'A4', 'C5', 'D5', 'F5', 'G5', 'A5', 'C6', 'D6', 'F6'];
 
 export class StudioSampleBank {
   private howls = new Map<StudioSfxKey, Howl>();
@@ -74,10 +74,10 @@ export class StudioSampleBank {
         const filter = new Tone.Filter(3400, 'lowpass').toDestination();
         this.reverb = new Tone.Reverb({ decay: 1.35, wet: 0.24 }).connect(filter);
         this.synth = new Tone.PolySynth(Tone.Synth, {
-          oscillator: { type: 'triangle' },
-          envelope: { attack: 0.008, decay: 0.14, sustain: 0.18, release: 0.36 }
+          oscillator: { type: 'sine' },
+          envelope: { attack: 0.006, decay: 0.16, sustain: 0.12, release: 0.42 }
         }).connect(this.reverb);
-        this.synth.volume.value = -10;
+        this.synth.volume.value = -9;
         this.toneStarted = true;
       }
     } catch {
@@ -109,12 +109,12 @@ export class StudioSampleBank {
   playChainMergeChord(chainCount: number, tier: number): void {
     if (this.muted || !this.toneStarted || !this.synth) return;
     const baseIdx = Math.min(
-      D_MINOR_PENTA.length - 1,
+      F_MAJOR_PENTA.length - 1,
       Math.max(0, (tier - 1) + Math.min(5, Math.max(0, chainCount - 1)))
     );
-    const rootNote = D_MINOR_PENTA[baseIdx];
-    const harmIdx = Math.min(D_MINOR_PENTA.length - 1, baseIdx + 2);
-    const notes = chainCount >= 3 || tier >= 6 ? [rootNote, D_MINOR_PENTA[harmIdx]] : [rootNote];
+    const rootNote = F_MAJOR_PENTA[baseIdx];
+    const harmIdx = Math.min(F_MAJOR_PENTA.length - 1, baseIdx + 2);
+    const notes = chainCount >= 2 || tier >= 6 ? [rootNote, F_MAJOR_PENTA[harmIdx]] : [rootNote];
     try {
       this.synth.triggerAttackRelease(notes, chainCount >= 3 ? '8n' : '16n');
     } catch {

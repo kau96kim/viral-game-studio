@@ -9,20 +9,22 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="NEON MERGE" />
-    <meta name="theme-color" content="#04050d" />
+    <meta name="apple-mobile-web-app-title" content="냥이 슬링 머지" />
+    <meta name="theme-color" content="#ff8ab8" />
     <link rel="apple-touch-icon" href="../icons/apple-touch-icon.png" />
     <link rel="icon" type="image/png" href="../icons/icon-192.png" />
-    <title>NEON SLING MERGE · Phaser Touch Physics</title>
+    <title>🐱 냥이 슬링 머지 · MEOW SLING MERGE</title>
     <style>
       :root {
-        color-scheme: dark;
-        --bg: #04050d;
-        --cyan: #00f0ff;
-        --pink: #ff2a5f;
-        --gold: #fde047;
-        --ink: #f8fafc;
-        --muted: #94a3b8;
+        color-scheme: light;
+        --bg-top: #ffdce8;
+        --bg-bot: #ffe9d6;
+        --card: rgba(255, 250, 252, 0.92);
+        --pink: #ff6b9d;
+        --peach: #ffb74d;
+        --cocoa: #4a2838;
+        --muted: #8b6075;
+        --line: rgba(255, 107, 157, 0.35);
       }
       * {
         box-sizing: border-box;
@@ -40,9 +42,9 @@
         height: 100dvh;
         overflow: hidden;
         overscroll-behavior: none;
-        background: var(--bg);
-        color: var(--ink);
-        font-family: 'Inter', 'Pretendard', system-ui, -apple-system, sans-serif;
+        background: linear-gradient(160deg, var(--bg-top) 0%, #fff0f6 48%, var(--bg-bot) 100%);
+        color: var(--cocoa);
+        font-family: 'Pretendard', 'Inter', system-ui, -apple-system, sans-serif;
         font-variant-numeric: tabular-nums;
       }
       .shell {
@@ -69,15 +71,16 @@
         gap: 6px;
       }
       .btn-mini {
-        background: rgba(12, 16, 36, 0.88);
-        border: 1px solid rgba(255, 255, 255, 0.22);
-        color: var(--ink);
-        border-radius: 8px;
-        padding: 5px 10px;
+        background: var(--card);
+        border: 2px solid rgba(255, 107, 157, 0.3);
+        color: var(--cocoa);
+        border-radius: 999px;
+        padding: 5px 11px;
         font-size: 11px;
         font-weight: 800;
         text-decoration: none;
         cursor: pointer;
+        box-shadow: 0 3px 10px rgba(255, 107, 157, 0.14);
       }
       .hud-strip {
         width: min(100%, 460px);
@@ -85,31 +88,33 @@
         grid-template-columns: 1fr auto auto;
         align-items: center;
         gap: 10px;
-        background: rgba(9, 12, 28, 0.84);
-        border: 1px solid rgba(0, 240, 255, 0.28);
-        border-radius: 12px;
+        background: var(--card);
+        border: 2px solid rgba(255, 138, 184, 0.45);
+        border-radius: 16px;
         padding: 7px 12px;
         z-index: 6;
+        box-shadow: 0 8px 22px rgba(255, 107, 157, 0.15);
       }
       .hud-kicker {
         font-size: 10px;
         font-weight: 800;
-        letter-spacing: 0.1em;
+        letter-spacing: 0.08em;
         color: var(--muted);
       }
       #hud-score {
-        font-size: 24px;
+        font-size: 23px;
         font-weight: 900;
         line-height: 1.05;
+        color: var(--cocoa);
       }
       #hud-tier-badge {
-        background: rgba(253, 224, 71, 0.12);
-        border: 1px solid rgba(253, 224, 71, 0.45);
-        border-radius: 8px;
-        padding: 4px 10px;
+        background: #fff1f6;
+        border: 2px solid var(--pink);
+        border-radius: 999px;
+        padding: 5px 11px;
         font-size: 11px;
         font-weight: 900;
-        color: var(--gold);
+        color: #d81b60;
         text-align: center;
       }
       .next-box {
@@ -118,27 +123,24 @@
         gap: 7px;
       }
       #next-orb-dot {
-        width: 24px;
-        height: 24px;
+        width: 32px;
+        height: 32px;
         border-radius: 999px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 12px;
-        font-weight: 900;
-        color: #04050d;
-        box-shadow: 0 0 12px rgba(0, 240, 255, 0.6);
+        border: 3px solid var(--pink);
+        background-size: cover;
+        background-position: center;
+        display: inline-block;
       }
       #rival-box {
         width: min(100%, 460px);
         font-size: 11px;
         font-weight: 800;
-        color: var(--gold);
+        color: #c2410c;
       }
       .rival-track {
         width: 100%;
-        height: 4px;
-        background: rgba(255, 255, 255, 0.12);
+        height: 5px;
+        background: rgba(255, 107, 157, 0.18);
         border-radius: 99px;
         overflow: hidden;
         margin-top: 2px;
@@ -146,7 +148,7 @@
       #rival-fill {
         width: 0%;
         height: 100%;
-        background: var(--gold);
+        background: linear-gradient(90deg, var(--pink), var(--peach));
       }
       .stage-wrap {
         position: relative;
@@ -156,11 +158,11 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        border-radius: 16px;
-        border: 1px solid rgba(0, 240, 255, 0.28);
-        background: #04050d;
+        border-radius: 20px;
+        border: 3px solid rgba(255, 138, 184, 0.65);
+        background: #fff3f8;
         overflow: hidden;
-        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.7);
+        box-shadow: 0 14px 36px rgba(216, 27, 96, 0.16);
       }
       #phaser-host {
         width: 100%;
@@ -187,16 +189,58 @@
         transform: translateX(-50%) scale(0.8);
         opacity: 0;
         pointer-events: none;
-        background: rgba(4, 5, 13, 0.9);
-        border: 1px solid var(--gold);
+        background: rgba(255, 255, 255, 0.96);
+        border: 2px solid var(--pink);
         border-radius: 999px;
-        padding: 5px 14px;
+        padding: 6px 16px;
         font-size: 13px;
         font-weight: 900;
-        color: var(--gold);
-        text-shadow: 0 0 10px rgba(253, 224, 71, 0.7);
+        color: #d81b60;
+        box-shadow: 0 8px 20px rgba(255, 107, 157, 0.3);
         white-space: nowrap;
         z-index: 8;
+      }
+      .evo-bar {
+        width: min(100%, 460px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        background: rgba(255, 255, 255, 0.85);
+        border: 1px solid rgba(255, 138, 184, 0.35);
+        border-radius: 999px;
+        padding: 4px 10px;
+      }
+      .evo-dot {
+        position: relative;
+        width: 24px;
+        height: 24px;
+        border-radius: 999px;
+        border: 2px solid #f4a4c0;
+        background-size: cover;
+        background-position: center;
+        opacity: 0.42;
+        filter: grayscale(0.45);
+        transition: transform 0.16s ease, opacity 0.16s ease;
+      }
+      .evo-dot.unlocked {
+        opacity: 1;
+        filter: none;
+        transform: scale(1.08);
+      }
+      .evo-dot i {
+        position: absolute;
+        right: -3px;
+        bottom: -3px;
+        font-style: normal;
+        font-size: 9px;
+        font-weight: 900;
+        line-height: 1;
+        padding: 1px 3px;
+        border-radius: 999px;
+        background: #fff;
+        color: var(--cocoa);
+        border: 1px solid rgba(74, 40, 56, 0.35);
       }
       .dock-bar {
         width: min(100%, 460px);
@@ -204,10 +248,10 @@
         grid-template-columns: 1fr auto;
         align-items: center;
         gap: 10px;
-        background: rgba(9, 12, 28, 0.86);
-        border: 1px solid rgba(255, 255, 255, 0.16);
-        border-radius: 12px;
-        padding: 7px 10px;
+        background: var(--card);
+        border: 2px solid rgba(255, 138, 184, 0.4);
+        border-radius: 16px;
+        padding: 7px 11px;
         z-index: 6;
       }
       .od-wrap {
@@ -224,22 +268,22 @@
       }
       .od-track {
         width: 100%;
-        height: 8px;
-        background: rgba(255, 255, 255, 0.12);
+        height: 9px;
+        background: rgba(255, 107, 157, 0.16);
         border-radius: 99px;
         overflow: hidden;
       }
       #od-fill {
         width: 0%;
         height: 100%;
-        background: linear-gradient(90deg, var(--cyan), var(--pink), var(--gold));
+        background: linear-gradient(90deg, #ff8ab8, #ffb74d, #e879f9);
         transition: width 0.12s ease;
       }
       #btn-shockwave {
-        border: 1px solid rgba(255, 255, 255, 0.22);
-        background: rgba(255, 255, 255, 0.08);
+        border: 2px solid rgba(255, 138, 184, 0.35);
+        background: #fff0f5;
         color: var(--muted);
-        border-radius: 10px;
+        border-radius: 12px;
         padding: 9px 14px;
         font-size: 12px;
         font-weight: 900;
@@ -247,16 +291,16 @@
         transition: transform 0.12s ease, box-shadow 0.12s ease;
       }
       #btn-shockwave.ready {
-        background: linear-gradient(90deg, #00f0ff, #ff2a5f);
-        color: #04050d;
-        border-color: #fde047;
-        box-shadow: 0 0 18px rgba(0, 240, 255, 0.65);
+        background: linear-gradient(90deg, #ff6b9d, #ffb74d);
+        color: #fff;
+        border-color: #fff;
+        box-shadow: 0 4px 16px rgba(255, 107, 157, 0.48);
       }
       .overlay {
         position: fixed;
         inset: 0;
         z-index: 20;
-        background: rgba(4, 5, 13, 0.88);
+        background: rgba(74, 40, 56, 0.56);
         backdrop-filter: blur(8px);
         display: flex;
         align-items: center;
@@ -268,41 +312,42 @@
       }
       .card {
         width: min(100%, 420px);
-        background: #0c1024;
-        border: 2px solid var(--cyan);
-        border-radius: 18px;
+        background: #fff8fb;
+        border: 3px solid #ff8ab8;
+        border-radius: 24px;
         padding: 24px 20px;
         text-align: center;
-        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.82);
+        color: var(--cocoa);
+        box-shadow: 0 22px 54px rgba(74, 40, 56, 0.28);
       }
       .tag {
         display: inline-block;
         padding: 4px 12px;
         border-radius: 999px;
-        background: rgba(0, 240, 255, 0.14);
-        color: var(--cyan);
+        background: #ffe3ee;
+        color: #d81b60;
         font-size: 11px;
         font-weight: 900;
-        letter-spacing: 0.08em;
+        letter-spacing: 0.06em;
         margin-bottom: 8px;
       }
       h1 {
         margin: 0 0 8px;
-        font-size: 30px;
+        font-size: 29px;
         font-weight: 900;
-        color: #fff;
+        color: var(--cocoa);
       }
       .desc {
         margin: 0 0 14px;
         font-size: 13px;
-        line-height: 1.55;
-        color: #cbd5e1;
+        line-height: 1.58;
+        color: #6d4759;
       }
       .rival-banner {
-        background: rgba(253, 224, 71, 0.12);
-        border: 1px solid rgba(253, 224, 71, 0.55);
-        color: var(--gold);
-        border-radius: 10px;
+        background: #fff3d6;
+        border: 1px solid #f59e0b;
+        color: #b45309;
+        border-radius: 12px;
         padding: 8px 10px;
         font-size: 12px;
         font-weight: 800;
@@ -311,20 +356,21 @@
       .btn-primary {
         width: 100%;
         border: none;
-        border-radius: 12px;
+        border-radius: 14px;
         padding: 14px 16px;
         font-size: 15px;
         font-weight: 900;
         cursor: pointer;
-        color: #04050d;
-        background: linear-gradient(90deg, #00f0ff, #fde047);
+        color: #fff;
+        background: linear-gradient(90deg, #ff6b9d, #ff9f43);
+        box-shadow: 0 8px 20px rgba(255, 107, 157, 0.35);
       }
       .btn-secondary {
         width: 100%;
-        border: 1px solid rgba(255, 255, 255, 0.24);
-        background: rgba(255, 255, 255, 0.07);
-        color: #fff;
-        border-radius: 10px;
+        border: 2px solid rgba(255, 107, 157, 0.35);
+        background: #fff0f5;
+        color: var(--cocoa);
+        border-radius: 12px;
         padding: 11px 12px;
         font-size: 13px;
         font-weight: 800;
@@ -348,9 +394,9 @@
         margin: 12px 0;
       }
       .stat-pill {
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        border-radius: 10px;
+        background: #fff0f5;
+        border: 1px solid rgba(255, 138, 184, 0.45);
+        border-radius: 12px;
         padding: 9px;
       }
       .stat-pill span {
@@ -360,19 +406,20 @@
         font-weight: 700;
       }
       .stat-pill strong {
-        font-size: 17px;
+        font-size: 15px;
+        color: var(--cocoa);
       }
       .rank-hero {
         display: inline-block;
         padding: 5px 16px;
-        border-radius: 8px;
-        background: linear-gradient(90deg, var(--cyan), var(--pink));
-        color: #04050d;
-        font-size: 20px;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #ff6b9d, #ffb74d);
+        color: #fff;
+        font-size: 19px;
         font-weight: 900;
       }
       .new-best {
-        color: var(--gold);
+        color: #d81b60;
         font-size: 12px;
         font-weight: 900;
         margin-bottom: 6px;
@@ -383,8 +430,8 @@
         left: 50%;
         transform: translate(-50%, 16px);
         opacity: 0;
-        background: #0f172a;
-        border: 1px solid var(--cyan);
+        background: #4a2838;
+        border: 2px solid #ff8ab8;
         color: #fff;
         padding: 9px 16px;
         border-radius: 999px;
@@ -416,13 +463,13 @@
           <div class="hud-kicker">SCORE</div>
           <div id="hud-score">0</div>
         </div>
-        <div id="hud-tier-badge">PEAK: LV.1 SPARK</div>
+        <div id="hud-tier-badge">LV.1 아기 치즈냥</div>
         <div class="next-box">
           <div style="text-align: right">
-            <div class="hud-kicker">NEXT</div>
-            <div id="next-orb-label" style="font-size: 11px; font-weight: 800">SPARK</div>
+            <div class="hud-kicker">NEXT CAT</div>
+            <div id="next-orb-label" style="font-size: 11px; font-weight: 800">아기 치즈냥</div>
           </div>
-          <span id="next-orb-dot">1</span>
+          <span id="next-orb-dot"></span>
         </div>
       </div>
 
@@ -433,13 +480,15 @@
 
       <div class="stage-wrap">
         <div id="phaser-host"></div>
-        <div id="chain-banner">CHAIN x2!</div>
+        <div id="chain-banner">🐾 2연쇄 머지!</div>
       </div>
+
+      <div id="evo-strip" class="evo-bar" aria-label="Cat Evolution Progress"></div>
 
       <div class="dock-bar">
         <div class="od-wrap">
           <div class="od-top">
-            <span data-ko="오버드라이브 게이지" data-en="OVERDRIVE CHARGE">오버드라이브 게이지</span>
+            <span data-ko="냥파워 젤리 게이지" data-en="PAW POWER GAUGE">냥파워 젤리 게이지</span>
             <span id="od-pct">0%</span>
           </div>
           <div class="od-track"><div id="od-fill"></div></div>
@@ -448,8 +497,8 @@
           id="btn-shockwave"
           type="button"
           disabled
-          data-ko="⚡ 충격파 발사"
-          data-en="⚡ SHOCKWAVE"
+          data-ko="🐾 냥발 젤리 팡!"
+          data-en="🐾 PAW BOOP!"
         ></button>
       </div>
     </main>
@@ -457,16 +506,16 @@
     <!-- Title Overlay -->
     <section id="title-overlay" class="overlay">
       <div class="card">
-        <div class="tag">PHASER 3 · MATTER PHYSICS</div>
-        <h1>NEON SLING MERGE</h1>
+        <div class="tag">CUTE CAT PHYSICS · iPAD &amp; iPHONE</div>
+        <h1>🐱 냥이 슬링 머지</h1>
         <p
           class="desc"
-          data-ko="손가락으로 당겨 원하는 각도에 네온 코어를 쏘아 같은 숫자끼리 연쇄 합체하세요! 벽 튕기기 저격 + 100% 충격파 스킬로 LV.10 SUPERNOVA를 완성하세요."
-          data-en="Drag with one finger to aim and slingshot Neon Cores into matching numbers! Bank off walls and unleash Pulse Shockwaves to build LV.10 SUPERNOVA."
+          data-ko="한 손가락으로 당겨 귀여운 냥이들을 톡 쏘고, 같은 냥이끼리 합체시켜 하트선글 힙냥·딸기모자냥·LV.10 우주 퀸냥까지 모두 모아보세요!"
+          data-en="Aim and slingshot adorable kittens into matching friends! Merge through sunglasses tabbies, strawberry bonnets &amp; crowns all the way to LV.10 GALAXY QUEEN."
         ></p>
         <div id="title-rival" class="rival-banner" hidden></div>
-        <div id="title-best" style="font-size: 12px; font-weight: 800; color: #cbd5e1; margin-bottom: 14px"></div>
-        <button id="btn-start" class="btn-primary" type="button" data-ko="🔮 지금 플레이 (드래그 발사)" data-en="🔮 START LAUNCHING"></button>
+        <div id="title-best" style="font-size: 12px; font-weight: 800; color: #8b6075; margin-bottom: 14px"></div>
+        <button id="btn-start" class="btn-primary" type="button" data-ko="🐾 냥이 카페 오픈하기!" data-en="🐾 START MEOW MERGE!"></button>
         <div id="title-ad-slot"></div>
       </div>
     </section>
@@ -474,16 +523,16 @@
     <!-- Rewarded Revive Overlay -->
     <section id="revive-overlay" class="overlay" hidden>
       <div class="card">
-        <div class="tag">CONTAINMENT BREACH</div>
-        <h2 style="margin: 0 0 8px" data-ko="위험선 돌파 직전!" data-en="CHAMBER OVERFLOW!"></h2>
+        <div class="tag">CAT JAR OVERFLOW</div>
+        <h2 style="margin: 0 0 8px" data-ko="냥이들이 넘칠 뻔했어요!" data-en="SO MANY KITTENS!"></h2>
         <p
           class="desc"
-          data-ko="한 판에 한 번, 부스트 충격파로 상단 소형 코어들을 즉시 제거하고 최고 기록 도전을 이어갈 수 있습니다."
-          data-en="Once per run, trigger an emergency boost blast to vaporize top clutter orbs and continue your score streak."
+          data-ko="한 판에 한 번, 냥발 젤리 팡! 부스트로 위쪽 아기 냥이들을 정리하고 신기록 도전을 이어갈 수 있어요."
+          data-en="Once per run, use a Paw Boop boost to clear top baby kittens and keep growing your Galaxy Queen!"
         ></p>
         <div class="btn-stack">
-          <button id="btn-revive" class="btn-primary" type="button" data-ko="⚡ 부스트 충격파로 부활" data-en="⚡ WATCH AD · EMERGENCY BLAST"></button>
-          <button id="btn-skip-revive" class="btn-secondary" type="button" data-ko="결과 확인하기" data-en="VIEW FINAL SCORE"></button>
+          <button id="btn-revive" class="btn-primary" type="button" data-ko="🐾 무료 부스트로 정리하고 계속하기" data-en="🐾 WATCH AD · PAW BOOP RESCUE"></button>
+          <button id="btn-skip-revive" class="btn-secondary" type="button" data-ko="점수 결과 보기" data-en="VIEW FINAL SCORE"></button>
         </div>
       </div>
     </section>
@@ -491,7 +540,7 @@
     <!-- Result Overlay -->
     <section id="result-overlay" class="overlay" hidden>
       <div class="card">
-        <div class="tag">REACTOR COMPLETE</div>
+        <div class="tag">MEOW COLLECTION RESULT</div>
         <div id="res-new-best" class="new-best" hidden data-ko="🎉 NEW HIGH SCORE!" data-en="🎉 NEW HIGH SCORE!"></div>
         <div id="res-rank" class="rank-hero">A</div>
         <div id="res-score" style="font-size: 38px; font-weight: 900; margin-top: 6px">0</div>
@@ -501,7 +550,7 @@
             <button id="btn-share-card" class="btn-secondary" type="button" data-ko="📸 기록 카드 공유" data-en="📸 SHARE CARD"></button>
             <button id="btn-copy-link" class="btn-secondary" type="button" data-ko="🔗 도전장 링크" data-en="🔗 CHALLENGE URL"></button>
           </div>
-          <button id="btn-retry" class="btn-primary" type="button" data-ko="🔥 한 판 더!" data-en="🔥 PLAY AGAIN!"></button>
+          <button id="btn-retry" class="btn-primary" type="button" data-ko="🐱 한 판 더 하기!" data-en="🐱 PLAY AGAIN!"></button>
         </div>
         <div id="result-ad-slot"></div>
       </div>

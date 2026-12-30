@@ -156,81 +156,76 @@ function main() {
     }
   });
 
-  // 5. NEON SLING MERGE: Orb Slingshot Fire
+  // 5. MEOW SLING MERGE: Soft Plush Paw-Launch Pop-Whoosh
   writeWav('orb_fire.wav', 0.13, (buf, sr) => {
     let ph = 0;
     for (let i = 0; i < buf.length; i++) {
       const t = i / sr;
-      const freq = 180 + 460 * (1 - Math.exp(-t * 24));
+      const freq = 260 + 420 * (1 - Math.exp(-t * 28));
       ph += (TWO_PI * freq) / sr;
-      const env = Math.min(1, t / 0.005) * Math.exp(-t * 22);
-      const air = rand() * Math.exp(-t * 38) * 0.16;
-      buf[i] = Math.tanh((Math.sin(ph) * 0.85 + Math.sin(ph * 2) * 0.25 + air) * env) * 0.85;
+      const env = Math.min(1, t / 0.005) * Math.exp(-t * 24);
+      const air = rand() * Math.exp(-t * 42) * 0.1;
+      buf[i] = Math.tanh((Math.sin(ph) * 0.85 + Math.sin(ph * 2) * 0.2 + air) * env) * 0.82;
     }
   });
 
-  // 6. NEON SLING MERGE: Tactile Glass/Neon Orb Collision Bounce
-  writeWav('orb_bounce.wav', 0.075, (buf, sr) => {
+  // 6. MEOW SLING MERGE: Soft Marshmallow / Cushion Plop Bounce
+  writeWav('orb_bounce.wav', 0.07, (buf, sr) => {
     let ph1 = 0;
-    let ph2 = 0;
     for (let i = 0; i < buf.length; i++) {
       const t = i / sr;
-      const f = 220 + 340 * Math.exp(-t * 55);
+      const f = 195 + 165 * Math.exp(-t * 60);
       ph1 += (TWO_PI * f) / sr;
-      ph2 += (TWO_PI * f * 2.41) / sr;
-      const env = Math.min(1, t / 0.002) * Math.exp(-t * 48);
-      buf[i] = (Math.sin(ph1) * 0.72 + Math.sin(ph2) * 0.28) * env * 0.8;
+      const env = Math.min(1, t / 0.003) * Math.exp(-t * 46);
+      buf[i] = Math.sin(ph1) * env * 0.72;
     }
   });
 
-  // 7. NEON SLING MERGE: Crystalline Merge Pop + Harmonic Sparkle
-  writeWav('orb_merge.wav', 0.25, (buf, sr) => {
-    let ph1 = 0;
-    let ph2 = 0;
-    let ph3 = 0;
+  // 7. MEOW SLING MERGE: Cute Bubbly Pop + Rising Kitten Chirp ("Mew!")
+  writeWav('orb_merge.wav', 0.24, (buf, sr) => {
+    let pMew = 0;
+    let pBell = 0;
     for (let i = 0; i < buf.length; i++) {
       const t = i / sr;
-      const f = 293.66 + 440 * (1 - Math.exp(-t * 16)); // D4 ascending shimmer
-      ph1 += (TWO_PI * f) / sr;
-      ph2 += (TWO_PI * f * 1.5) / sr;
-      ph3 += (TWO_PI * f * 2.0) / sr;
-      const env = Math.min(1, t / 0.004) * Math.exp(-t * 13);
-      const pop = Math.sin(ph1) * 0.55 + Math.sin(ph2) * 0.3 + Math.sin(ph3) * 0.25;
-      buf[i] = Math.tanh(pop * env * 1.25) * 0.86;
+      const fMew = 520 + 460 * Math.sin(Math.min(Math.PI, (t / 0.16) * Math.PI * 0.82));
+      pMew += (TWO_PI * fMew) / sr;
+      pBell += (TWO_PI * 1046.5) / sr; // C6 sparkle chime
+      const mewEnv = Math.min(1, t / 0.014) * Math.exp(-t * 14);
+      const bellEnv = t > 0.03 ? Math.min(1, (t - 0.03) / 0.006) * Math.exp(-(t - 0.03) * 15) : 0;
+      const tone = Math.sin(pMew) * 0.65 * mewEnv + Math.sin(pMew * 2) * 0.18 * mewEnv + Math.sin(pBell) * 0.35 * bellEnv;
+      buf[i] = Math.tanh(tone * 1.15) * 0.85;
     }
   });
 
-  // 8. NEON SLING MERGE: Supernova / High-Tier Merge Explosion
-  writeWav('orb_supernova.wav', 0.45, (buf, sr) => {
-    let pSub = 0;
-    let p5 = 0;
-    let pOct = 0;
+  // 8. MEOW SLING MERGE: Sparkling Cat Queen Music-Box Fanfare
+  writeWav('orb_supernova.wav', 0.48, (buf, sr) => {
+    let pF5 = 0;
+    let pA5 = 0;
+    let pC6 = 0;
+    let pF6 = 0;
     for (let i = 0; i < buf.length; i++) {
       const t = i / sr;
-      const fSub = 44 + 130 * Math.exp(-t * 28);
-      pSub += (TWO_PI * fSub) / sr;
-      p5 += (TWO_PI * 440) / sr;
-      pOct += (TWO_PI * 587.33) / sr; // D5
-      const subEnv = Math.min(1, t / 0.004) * Math.exp(-t * 6.5);
-      const chordEnv = Math.min(1, t / 0.012) * Math.exp(-t * 7.2);
-      const burst = Math.sin(pSub) * subEnv * 0.85 + (Math.sin(p5) + Math.sin(pOct)) * 0.32 * chordEnv + rand() * Math.exp(-t * 18) * 0.14;
-      buf[i] = Math.tanh(burst * 1.2) * 0.9;
+      pF5 += (TWO_PI * 698.46) / sr;
+      pA5 += (TWO_PI * 880.0) / sr;
+      pC6 += (TWO_PI * 1046.5) / sr;
+      pF6 += (TWO_PI * 1396.91) / sr;
+      const e1 = Math.min(1, t / 0.008) * Math.exp(-t * 7.5);
+      const e2 = t > 0.06 ? Math.min(1, (t - 0.06) / 0.008) * Math.exp(-(t - 0.06) * 7.5) : 0;
+      const e3 = t > 0.12 ? Math.min(1, (t - 0.12) / 0.008) * Math.exp(-(t - 0.12) * 7.0) : 0;
+      const tone = Math.sin(pF5) * 0.42 * e1 + Math.sin(pA5) * 0.36 * e2 + (Math.sin(pC6) * 0.34 + Math.sin(pF6) * 0.28) * e3;
+      buf[i] = Math.tanh(tone * 1.2) * 0.88;
     }
   });
 
-  // 9. NEON SLING MERGE: Overdrive Pulse Shockwave Skill
-  writeWav('orb_shockwave.wav', 0.34, (buf, sr) => {
+  // 9. MEOW SLING MERGE: Bouncy Paw Boop Shockwave
+  writeWav('orb_shockwave.wav', 0.32, (buf, sr) => {
     let ph = 0;
-    let prev = 0;
     for (let i = 0; i < buf.length; i++) {
       const t = i / sr;
-      const sweep = t < 0.08 ? 95 + t * 11000 : 975 * Math.exp(-(t - 0.08) * 8.5);
-      ph += (TWO_PI * Math.max(45, sweep)) / sr;
-      const n = rand();
-      const hp = n - prev * 0.7;
-      prev = n;
-      const env = Math.min(1, t / 0.005) * Math.exp(-t * 8.8);
-      buf[i] = Math.tanh((Math.sin(ph) * 0.75 + hp * 0.32) * env * 1.35) * 0.88;
+      const sweep = 240 + 780 * Math.exp(-t * 14) + 220 * Math.sin(t * 42);
+      ph += (TWO_PI * Math.max(120, sweep)) / sr;
+      const env = Math.min(1, t / 0.005) * Math.exp(-t * 10.5);
+      buf[i] = Math.tanh((Math.sin(ph) * 0.78 + Math.sin(ph * 1.5) * 0.25) * env * 1.2) * 0.86;
     }
   });
 

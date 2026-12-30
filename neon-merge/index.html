@@ -19,7 +19,7 @@
         color-scheme: light;
         --bg-top: #ffdce8;
         --bg-bot: #ffe9d6;
-        --card: rgba(255, 250, 252, 0.92);
+        --card: rgba(255, 250, 252, 0.94);
         --pink: #ff6b9d;
         --peach: #ffb74d;
         --cocoa: #4a2838;
@@ -68,19 +68,38 @@
       .btn-row-mini {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 5px;
+        flex-wrap: wrap;
       }
       .btn-mini {
         background: var(--card);
         border: 2px solid rgba(255, 107, 157, 0.3);
         color: var(--cocoa);
         border-radius: 999px;
-        padding: 5px 11px;
+        padding: 5px 10px;
         font-size: 11px;
         font-weight: 800;
         text-decoration: none;
         cursor: pointer;
         box-shadow: 0 3px 10px rgba(255, 107, 157, 0.14);
+        transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+      }
+      .btn-mini:active {
+        transform: scale(0.94);
+      }
+      .btn-bgm {
+        background: linear-gradient(90deg, #fff1f7, #fff6e8);
+        border-color: rgba(255, 107, 157, 0.52);
+        color: #be185d;
+      }
+      .btn-bgm.pulse {
+        transform: scale(1.06);
+      }
+      .btn-bgm.fever {
+        background: linear-gradient(90deg, #ff6b9d, #a855f7);
+        border-color: #ffffff;
+        color: #ffffff;
+        box-shadow: 0 4px 14px rgba(168, 85, 247, 0.45);
       }
       .hud-strip {
         width: min(100%, 460px);
@@ -163,6 +182,14 @@
         background: #fff3f8;
         overflow: hidden;
         box-shadow: 0 14px 36px rgba(216, 27, 96, 0.16);
+        transition: transform 0.09s ease-out, box-shadow 0.14s ease-out, border-color 0.15s ease;
+      }
+      .stage-wrap.beat-kick {
+        transform: scale(1.012);
+      }
+      .stage-wrap.beat-fever {
+        border-color: #e879f9;
+        box-shadow: 0 14px 40px rgba(232, 121, 249, 0.36);
       }
       #phaser-host {
         width: 100%;
@@ -200,38 +227,142 @@
         white-space: nowrap;
         z-index: 8;
       }
+      #unlock-pop {
+        position: absolute;
+        bottom: 14px;
+        left: 50%;
+        transform: translate(-50%, 16px) scale(0.84);
+        opacity: 0;
+        pointer-events: none;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: min(92%, 340px);
+        background: rgba(255, 252, 254, 0.97);
+        border: 2.5px solid #ff6b9d;
+        border-radius: 18px;
+        padding: 9px 13px;
+        box-shadow: 0 12px 30px rgba(216, 27, 96, 0.28);
+        z-index: 9;
+      }
+      #unlock-avatar {
+        width: 48px;
+        height: 48px;
+        flex-shrink: 0;
+        border-radius: 14px;
+        border: 2.5px solid #ffb74d;
+        background-size: cover;
+        background-position: center;
+        box-shadow: 0 4px 12px rgba(255, 107, 157, 0.28);
+      }
+      .unlock-meta {
+        min-width: 0;
+        text-align: left;
+      }
+      #unlock-kicker {
+        font-size: 10px;
+        font-weight: 900;
+        letter-spacing: 0.05em;
+        color: #d81b60;
+      }
+      #unlock-title {
+        font-size: 14px;
+        font-weight: 900;
+        color: var(--cocoa);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #unlock-sub {
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--muted);
+      }
       .evo-bar {
         width: min(100%, 460px);
         display: flex;
         align-items: center;
         justify-content: center;
         gap: 5px;
-        background: rgba(255, 255, 255, 0.85);
-        border: 1px solid rgba(255, 138, 184, 0.35);
+        background: rgba(255, 255, 255, 0.88);
+        border: 1.5px solid rgba(255, 138, 184, 0.42);
         border-radius: 999px;
-        padding: 4px 10px;
+        padding: 5px 10px;
+        cursor: pointer;
       }
       .evo-dot {
         position: relative;
-        width: 24px;
-        height: 24px;
+        width: 26px;
+        height: 26px;
         border-radius: 999px;
         border: 2px solid #f4a4c0;
         background-size: cover;
         background-position: center;
-        opacity: 0.42;
-        filter: grayscale(0.45);
-        transition: transform 0.16s ease, opacity 0.16s ease;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: transform 0.18s ease, opacity 0.18s ease;
       }
       .evo-dot.unlocked {
         opacity: 1;
-        filter: none;
-        transform: scale(1.08);
+        transform: scale(1.06);
+        box-shadow: 0 2px 8px rgba(255, 107, 157, 0.25);
+      }
+      .evo-dot.locked {
+        background: radial-gradient(circle at 32% 30%, #ffe6f0 0%, #f7bfd6 65%, #e497b8 100%);
+        border-style: dashed;
+        color: #7c3856;
+        font-size: 13px;
+        font-weight: 900;
+        opacity: 0.88;
+      }
+      .evo-dot.locked::before,
+      .evo-dot.locked::after {
+        content: '';
+        position: absolute;
+        top: -4px;
+        width: 7px;
+        height: 7px;
+        background: #f5b6cf;
+        border: 1.5px solid #d4799e;
+        border-bottom: none;
+        border-radius: 2px 4px 0 0;
+        z-index: 0;
+      }
+      .evo-dot.locked::before {
+        left: 2px;
+        transform: rotate(-18deg);
+      }
+      .evo-dot.locked::after {
+        right: 2px;
+        transform: rotate(18deg);
+      }
+      .evo-dot .q-glyph {
+        position: relative;
+        z-index: 1;
+        font-size: 13px;
+        font-weight: 900;
+        line-height: 1;
+      }
+      .evo-dot.just-unlocked {
+        animation: dexPop 0.65s cubic-bezier(0.22, 1.35, 0.36, 1);
+      }
+      @keyframes dexPop {
+        0% {
+          transform: scale(0.55) rotate(-18deg);
+        }
+        55% {
+          transform: scale(1.38) rotate(8deg);
+        }
+        100% {
+          transform: scale(1.06) rotate(0deg);
+        }
       }
       .evo-dot i {
         position: absolute;
         right: -3px;
         bottom: -3px;
+        z-index: 2;
         font-style: normal;
         font-size: 9px;
         font-weight: 900;
@@ -312,13 +443,95 @@
       }
       .card {
         width: min(100%, 420px);
+        max-height: 88dvh;
+        overflow-y: auto;
         background: #fff8fb;
         border: 3px solid #ff8ab8;
         border-radius: 24px;
-        padding: 24px 20px;
+        padding: 22px 18px;
         text-align: center;
         color: var(--cocoa);
         box-shadow: 0 22px 54px rgba(74, 40, 56, 0.28);
+      }
+      .dex-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      .dex-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin: 10px 0 14px;
+        text-align: left;
+      }
+      .dex-item {
+        background: #fff0f6;
+        border: 2px solid rgba(255, 138, 184, 0.45);
+        border-radius: 14px;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .dex-item.locked {
+        background: #fceef4;
+        border-style: dashed;
+      }
+      .dex-thumb {
+        width: 100%;
+        aspect-ratio: 1 / 1;
+        border-radius: 12px;
+        border: 2px solid #fff;
+        background-size: cover;
+        background-position: center;
+        box-shadow: 0 4px 10px rgba(74, 40, 56, 0.12);
+      }
+      .dex-thumb.mystery {
+        background: radial-gradient(circle at 35% 30%, #ffe8f2, #f5bfd6 70%, #e09ab9 100%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        color: #7c3856;
+        font-weight: 900;
+      }
+      .dex-thumb.mystery span {
+        font-size: 32px;
+        line-height: 1;
+      }
+      .dex-thumb.mystery small {
+        font-size: 10px;
+        margin-top: 4px;
+        opacity: 0.85;
+      }
+      .dex-lv {
+        font-size: 10px;
+        font-weight: 900;
+        color: #be185d;
+      }
+      .dex-name {
+        font-size: 13px;
+        font-weight: 900;
+        color: var(--cocoa);
+      }
+      .dex-shape {
+        display: inline-block;
+        font-size: 10px;
+        font-weight: 800;
+        padding: 2px 6px;
+        border-radius: 999px;
+        background: #fff;
+        color: #8b6075;
+        border: 1px solid rgba(255, 138, 184, 0.45);
+        align-self: flex-start;
+      }
+      .dex-bio {
+        font-size: 10.5px;
+        line-height: 1.42;
+        color: #6d4759;
       }
       .tag {
         display: inline-block;
@@ -333,7 +546,7 @@
       }
       h1 {
         margin: 0 0 8px;
-        font-size: 29px;
+        font-size: 28px;
         font-weight: 900;
         color: var(--cocoa);
       }
@@ -453,9 +666,17 @@
         <div class="btn-row-mini">
           <a href="../" class="btn-mini" data-ko="← 아케이드" data-en="← HUB">← 아케이드</a>
           <button id="btn-mute" class="btn-mini" type="button">🔊</button>
+          <button id="btn-bgm" class="btn-mini btn-bgm" type="button" title="OIIA Cat-House Remix">
+            🎵 R1 · 126
+          </button>
           <button id="btn-lang" class="btn-mini" type="button">EN</button>
         </div>
-        <button id="btn-restart-top" class="btn-mini" type="button" data-ko="새 게임" data-en="RESTART">새 게임</button>
+        <div class="btn-row-mini">
+          <button id="btn-dex" class="btn-mini" type="button" data-ko="📖 도감" data-en="📖 DEX">📖 도감</button>
+          <button id="btn-restart-top" class="btn-mini" type="button" data-ko="새 게임" data-en="RESTART">
+            새 게임
+          </button>
+        </div>
       </div>
 
       <div class="hud-strip">
@@ -481,9 +702,17 @@
       <div class="stage-wrap">
         <div id="phaser-host"></div>
         <div id="chain-banner">🐾 2연쇄 머지!</div>
+        <div id="unlock-pop">
+          <div id="unlock-avatar"></div>
+          <div class="unlock-meta">
+            <div id="unlock-kicker">✨ NEW 시크릿 도감 오픈!</div>
+            <div id="unlock-title">LV.5 깜찍 후추</div>
+            <div id="unlock-sub">냥발바닥 젤리</div>
+          </div>
+        </div>
       </div>
 
-      <div id="evo-strip" class="evo-bar" aria-label="Cat Evolution Progress"></div>
+      <div id="evo-strip" class="evo-bar" title="시크릿 냥이 도감 열기" aria-label="Cat Evolution Progress"></div>
 
       <div class="dock-bar">
         <div class="od-wrap">
@@ -506,17 +735,37 @@
     <!-- Title Overlay -->
     <section id="title-overlay" class="overlay">
       <div class="card">
-        <div class="tag">CUTE CAT PHYSICS · iPAD &amp; iPHONE</div>
+        <div class="tag">SQUISHY SHAPES · OIIA HOUSE MIX</div>
         <h1>🐱 냥이 슬링 머지</h1>
         <p
           class="desc"
-          data-ko="한 손가락으로 당겨 귀여운 냥이들을 톡 쏘고, 같은 냥이끼리 합체시켜 하트선글 힙냥·딸기모자냥·LV.10 우주 퀸냥까지 모두 모아보세요!"
-          data-en="Aim and slingshot adorable kittens into matching friends! Merge through sunglasses tabbies, strawberry bonnets &amp; crowns all the way to LV.10 GALAXY QUEEN."
+          data-ko="스쿼클·냥귀·발바닥젤리·식빵까지 말랑말랑 다른 도형 냥이들을 톡 쏘고 합쳐, ?로 숨겨진 후추·치치·종하·소영 시크릿 도감을 모두 열어보세요!"
+          data-en="Slingshot squircles, cat-ears, paw jellies &amp; loaf capsules! Merge matching friends to reveal secret ? family cards all the way to LV.10!"
         ></p>
         <div id="title-rival" class="rival-banner" hidden></div>
         <div id="title-best" style="font-size: 12px; font-weight: 800; color: #8b6075; margin-bottom: 14px"></div>
-        <button id="btn-start" class="btn-primary" type="button" data-ko="🐾 냥이 카페 오픈하기!" data-en="🐾 START MEOW MERGE!"></button>
+        <button
+          id="btn-start"
+          class="btn-primary"
+          type="button"
+          data-ko="🐾 냥이 카페 오픈하기!"
+          data-en="🐾 START MEOW MERGE!"
+        ></button>
         <div id="title-ad-slot"></div>
+      </div>
+    </section>
+
+    <!-- Secret Collection Dex Overlay -->
+    <section id="dex-overlay" class="overlay" hidden>
+      <div class="card">
+        <div class="dex-head">
+          <div class="tag" style="margin-bottom: 0" data-ko="🐾 시크릿 냥이 가족 도감" data-en="🐾 SECRET CAT FAMILY DEX">
+            🐾 시크릿 냥이 가족 도감
+          </div>
+          <div id="dex-count" style="font-size: 12px; font-weight: 900; color: #d81b60">2 / 10</div>
+        </div>
+        <div id="dex-grid" class="dex-grid"></div>
+        <button id="btn-close-dex" class="btn-primary" type="button" data-ko="닫기" data-en="CLOSE">닫기</button>
       </div>
     </section>
 
@@ -527,11 +776,17 @@
         <h2 style="margin: 0 0 8px" data-ko="냥이들이 넘칠 뻔했어요!" data-en="SO MANY KITTENS!"></h2>
         <p
           class="desc"
-          data-ko="한 판에 한 번, 냥발 젤리 팡! 부스트로 위쪽 아기 냥이들을 정리하고 신기록 도전을 이어갈 수 있어요."
-          data-en="Once per run, use a Paw Boop boost to clear top baby kittens and keep growing your Galaxy Queen!"
+          data-ko="한 판에 한 번, 냥발 젤리 팡! 부스트로 위쪽 아기 냥이들을 정리하고 시크릿 도감 도전을 이어갈 수 있어요."
+          data-en="Once per run, use a Paw Boop boost to clear top baby kittens and keep unlocking secret tiers!"
         ></p>
         <div class="btn-stack">
-          <button id="btn-revive" class="btn-primary" type="button" data-ko="🐾 무료 부스트로 정리하고 계속하기" data-en="🐾 WATCH AD · PAW BOOP RESCUE"></button>
+          <button
+            id="btn-revive"
+            class="btn-primary"
+            type="button"
+            data-ko="🐾 무료 부스트로 정리하고 계속하기"
+            data-en="🐾 WATCH AD · PAW BOOP RESCUE"
+          ></button>
           <button id="btn-skip-revive" class="btn-secondary" type="button" data-ko="점수 결과 보기" data-en="VIEW FINAL SCORE"></button>
         </div>
       </div>

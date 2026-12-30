@@ -3,7 +3,10 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import matterMod from 'matter-js';
 import ts from 'typescript';
+
+const Matter = matterMod.default ?? matterMod;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -52,7 +55,9 @@ async function runTests() {
       'src/core/challenge.ts',
       'src/games/pulse-hero/patterns.ts',
       'src/games/pixel-beat-10/board.ts',
-      'src/games/neon-merge/rules.ts'
+      'src/games/neon-merge/rules.ts',
+      'src/games/neon-merge/colliderFactory.ts',
+      'src/games/neon-merge/remixes.ts'
     ]);
 
     const load = (rel) => import(pathToFileURL(path.join(tempDir, rel.replace(/\.ts$/, '.mjs'))).href);
@@ -90,6 +95,8 @@ async function runTests() {
       pickNextSpawnTier,
       updateDangerTimer
     } = await load('src/games/neon-merge/rules.ts');
+    const { CAT_HOUSE_REMIXES, OIIA_FORMANTS } = await load('src/games/neon-merge/remixes.ts');
+    const { createOrbMatterBody } = await load('src/games/neon-merge/colliderFactory.ts');
 
     // 1. VariableBpmClock continuity test across 4 BPM drops (124 -> 132 -> 140 -> 148 -> 156)
     const clock = new VariableBpmClock(124, 1.0);
@@ -411,12 +418,58 @@ async function runTests() {
     assert.strictEqual(getPixelWaveTheme(2).bpm, 134);
     assert.strictEqual(computePixelBeatRank(46000, 5), '10-GOD');
 
-    // 5. NEON SLING MERGE: Orb tiers, merge chain scaling, danger grace timer & rank tests
+    // 5. NEON SLING MERGE: Orb tiers, squishy shapes, merge chain scaling, danger grace timer & rank tests
     assert.strictEqual(ORB_TIERS.length, 10);
-    for (let i = 1; i < ORB_TIERS.length; i++) {
-      assert(ORB_TIERS[i].radius > ORB_TIERS[i - 1].radius, 'Orb radius must increase monotonically');
-      assert(ORB_TIERS[i].mass > ORB_TIERS[i - 1].mass, 'Orb mass must increase monotonically');
-      assert(ORB_TIERS[i].points > ORB_TIERS[i - 1].points, 'Orb points must increase monotonically');
+    const seenShapes = new Set();
+    for (let i = 0; i < ORB_TIERS.length; i++) {
+      const spec = ORB_TIERS[i];
+      seenShapes.add(spec.shape);
+      assert(spec.shapeLabelKo.length > 0 && spec.shapeLabelEn.length > 0, `Missing shape label at tier ${spec.tier}`);
+      assert(spec.secretHintKo.length > 0 && spec.secretHintEn.length > 0, `Missing secret hint at tier ${spec.tier}`);
+      assert(spec.bioKo.length > 0 && spec.bioEn.length > 0, `Missing bio at tier ${spec.tier}`);
+      if (i > 0) {
+        assert(spec.radius > ORB_TIERS[i - 1].radius, 'Orb radius must increase monotonically');
+        assert(spec.mass > ORB_TIERS[i - 1].mass, 'Orb mass must increase monotonically');
+        assert(spec.points > ORB_TIERS[i - 1].points, 'Orb points must increase monotonically');
+      }
+    }
+    assert(seenShapes.size >= 6, `Expected at least 6 distinct squishy orb shapes, got ${seenShapes.size}`);
+
+    // OIIA Cat-House Remixes invariants (4 tracks, 64 steps, valid O/I/A formants & diatonic pitches)
+    assert.strictEqual(CAT_HOUSE_REMIXES.length, 4);
+    assert.deepStrictEqual(
+      CAT_HOUSE_REMIXES.map((r) => r.bpm),
+      [126, 130, 136, 142]
+    );
+    for (const vowel of ['O', 'I', 'A']) {
+      const f = OIIA_FORMANTS[vowel];
+      assert(f && f.f1 > 200 && f.f2 > f.f1 && f.f3 > f.f2, `Invalid vowel formant ${vowel}`);
+    }
+    for (const remix of CAT_HOUSE_REMIXES) {
+      assert.strictEqual(remix.kickMask16.length, 16);
+      assert.strictEqual(remix.clapMask16.length, 16);
+      assert.strictEqual(remix.hatClosedMask16.length, 16);
+      assert.strictEqual(remix.hatOpenMask16.length, 16);
+      assert.strictEqual(remix.snareUkMask16.length, 16);
+      assert.strictEqual(remix.bassMidi64.length, 64);
+      assert.strictEqual(remix.chordMidis4.length, 4);
+      assert.strictEqual(remix.oiiaPattern64.length, 64);
+      const scaleSet = new Set(remix.scalePitchClasses);
+      assert.strictEqual(scaleSet.size, 7, `Remix ${remix.id} must use 7-note diatonic scale`);
+      for (const m of remix.bassMidi64) {
+        if (m > 0) {
+          assert(scaleSet.has(m % 12), `Remix ${remix.id} bass MIDI ${m} left scale`);
+        }
+      }
+      let activeChops = 0;
+      for (const step of remix.oiiaPattern64) {
+        if (step) {
+          activeChops += 1;
+          assert(['O', 'I', 'A'].includes(step.vowel), `Invalid vowel ${step.vowel}`);
+          assert(scaleSet.has(step.midi % 12), `Remix ${remix.id} OIIA MIDI ${step.midi} left scale`);
+        }
+      }
+      assert(activeChops >= 40, `Remix ${remix.id} must have rich OIIA chop phrase (${activeChops})`);
     }
 
     for (let s = 0; s < 40; s++) {
@@ -442,6 +495,124 @@ async function runTests() {
     assert.strictEqual(computeNeonMergeRank(48000, 10, 6), 'S+ SUPERNOVA');
     assert.strictEqual(computeNeonMergeRank(9500, 6, 3), 'A');
     assert.strictEqual(computeNeonMergeRank(500, 2, 1), 'C');
+
+    // Headless Matter.js 360-frame multi-shape physics drop & exact SAT zero-overlap audit
+    const engine = Matter.Engine.create({
+      gravity: { x: 0, y: 1.05 },
+      positionIterations: 10,
+      velocityIterations: 8
+    });
+    const WALL_LEFT = 20;
+    const WALL_RIGHT = 400;
+    const FLOOR_Y = 658;
+    const wallThick = 60;
+    const wallOpts = { isStatic: true, friction: 0.06, restitution: 0.25, slop: 0.005 };
+    Matter.Composite.add(engine.world, [
+      Matter.Bodies.rectangle(WALL_LEFT - wallThick * 0.5, 340, wallThick, 820, wallOpts),
+      Matter.Bodies.rectangle(WALL_RIGHT + wallThick * 0.5, 340, wallThick, 820, wallOpts),
+      Matter.Bodies.rectangle(210, FLOOR_Y + wallThick * 0.5, 560, wallThick, wallOpts)
+    ]);
+
+    const matterAdapter = { bodies: Matter.Bodies, body: Matter.Body };
+    const testSpawns = [
+      [10, 135, 535],
+      [9, 295, 545],
+      [8, 215, 395],
+      [7, 98, 380],
+      [6, 318, 390],
+      [5, 195, 275],
+      [4, 295, 275],
+      [3, 105, 265],
+      [2, 165, 195],
+      [1, 245, 195],
+      [4, 125, 160],
+      [3, 305, 165],
+      [2, 205, 130],
+      [1, 270, 120]
+    ];
+    const spawnedBodies = testSpawns.map(([tier, sx, sy], idx) => {
+      const b = createOrbMatterBody(matterAdapter, ORB_TIERS[tier - 1], sx, sy);
+      Matter.Body.setAngle(b, ((idx * 37) % 360) * (Math.PI / 180));
+      Matter.Composite.add(engine.world, b);
+      return b;
+    });
+
+    for (let frame = 0; frame < 360; frame++) {
+      Matter.Engine.update(engine, 1000 / 60);
+    }
+
+    const computeSatPenetration = (vertsA, vertsB) => {
+      let minOverlap = Infinity;
+      const checkAxes = (poly) => {
+        for (let i = 0; i < poly.length; i++) {
+          const p1 = poly[i];
+          const p2 = poly[(i + 1) % poly.length];
+          const ex = p2.x - p1.x;
+          const ey = p2.y - p1.y;
+          const len = Math.hypot(ex, ey);
+          if (len < 1e-8) continue;
+          const nx = -ey / len;
+          const ny = ex / len;
+
+          let minA = Infinity;
+          let maxA = -Infinity;
+          for (const v of vertsA) {
+            const proj = v.x * nx + v.y * ny;
+            if (proj < minA) minA = proj;
+            if (proj > maxA) maxA = proj;
+          }
+          let minB = Infinity;
+          let maxB = -Infinity;
+          for (const v of vertsB) {
+            const proj = v.x * nx + v.y * ny;
+            if (proj < minB) minB = proj;
+            if (proj > maxB) maxB = proj;
+          }
+          const ov = Math.min(maxA, maxB) - Math.max(minA, minB);
+          if (ov <= 0) return false;
+          if (ov < minOverlap) minOverlap = ov;
+        }
+        return true;
+      };
+      if (!checkAxes(vertsA) || !checkAxes(vertsB)) return 0;
+      return minOverlap;
+    };
+
+    let worstWallPen = 0;
+    let worstSatPen = 0;
+    const bodySubParts = spawnedBodies.map((b) => (b.parts.length > 1 ? b.parts.slice(1) : [b]));
+
+    for (let i = 0; i < bodySubParts.length; i++) {
+      for (const part of bodySubParts[i]) {
+        for (const v of part.vertices) {
+          worstWallPen = Math.max(
+            worstWallPen,
+            WALL_LEFT - v.x,
+            v.x - WALL_RIGHT,
+            v.y - FLOOR_Y
+          );
+        }
+      }
+      for (let j = i + 1; j < bodySubParts.length; j++) {
+        for (const pA of bodySubParts[i]) {
+          for (const pB of bodySubParts[j]) {
+            const pen = computeSatPenetration(pA.vertices, pB.vertices);
+            if (pen > worstSatPen) worstSatPen = pen;
+          }
+        }
+      }
+    }
+    assert(
+      worstWallPen <= 1.2,
+      `Wall penetration exceeded tolerance across 14 stacked custom shapes: ${worstWallPen.toFixed(3)}px`
+    );
+    assert(
+      worstSatPen <= 1.2,
+      `SAT collider overlap exceeded tolerance across 14 stacked custom shapes: ${worstSatPen.toFixed(3)}px`
+    );
+    console.log(
+      `MATTER SAT AUDIT OK: 14 multi-shape bodies, worstWallPen=${worstWallPen.toFixed(3)}px, worstSatPen=${worstSatPen.toFixed(3)}px`
+    );
 
     console.log('ALL STUDIO VERIFICATION CHECKS PASSED');
   } finally {

@@ -229,7 +229,73 @@ function main() {
     }
   });
 
-  console.log(`Generated 10 studio WAV samples in ${AUDIO_DIR}`);
+  // 10. OIIAIIA Cat-House Vocal Formant Syllables (G3 = 196.0 Hz, MIDI 55)
+  const makeOiiaSyllable = (filename, formants) =>
+    writeWav(filename, 0.135, (buf, sr) => {
+      const f0Base = 196.0;
+      let ph = 0;
+      const makeResonator = (fc, bw, wt) => {
+        const r = Math.exp((-Math.PI * bw) / sr);
+        const a1 = -2 * r * Math.cos((TWO_PI * fc) / sr);
+        const a2 = r * r;
+        let y1 = 0;
+        let y2 = 0;
+        return (x) => {
+          const y = (1 - r) * x - a1 * y1 - a2 * y2;
+          y2 = y1;
+          y1 = y;
+          return y * wt;
+        };
+      };
+      const resonators = formants.map(([fc, bw, wt]) => makeResonator(fc, bw, wt));
+
+      let maxAbs = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const t = i / sr;
+        const vib = f0Base * (1 + 0.0055 * Math.sin(TWO_PI * 6.5 * t));
+        ph = (ph + vib / sr) % 1;
+        // Rich harmonic glottal pulse source (harmonics 1..20 with natural spectral rolloff)
+        let glottal = 0;
+        for (let h = 1; h <= 20; h++) {
+          glottal += Math.sin(TWO_PI * h * ph) / (1 + 0.18 * h);
+        }
+        let summed = 0;
+        for (let r = 0; r < resonators.length; r++) {
+          summed += resonators[r](glottal);
+        }
+        const attack = Math.min(1, t / 0.005);
+        const release = t > 0.113 ? Math.max(0, 1 - (t - 0.113) / 0.022) : 1;
+        const val = summed * attack * release;
+        buf[i] = val;
+        const absVal = Math.abs(val);
+        if (absVal > maxAbs) maxAbs = absVal;
+      }
+
+      if (maxAbs > 1e-6) {
+        const norm = 0.92 / maxAbs;
+        for (let i = 0; i < buf.length; i++) {
+          buf[i] *= norm;
+        }
+      }
+    });
+
+  makeOiiaSyllable('oiia_o.wav', [
+    [480, 70, 1.0],
+    [860, 90, 0.85],
+    [2550, 140, 0.22]
+  ]);
+  makeOiiaSyllable('oiia_i.wav', [
+    [310, 60, 0.85],
+    [2420, 110, 1.15],
+    [3150, 150, 0.55]
+  ]);
+  makeOiiaSyllable('oiia_a.wav', [
+    [820, 80, 1.0],
+    [1320, 100, 0.95],
+    [2720, 140, 0.35]
+  ]);
+
+  console.log(`Generated studio WAV samples in ${AUDIO_DIR}`);
 }
 
 main();
